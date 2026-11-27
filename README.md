@@ -18,7 +18,7 @@ from the card, so going back only takes inserting the original card.
 | Camera | OV5640 on MIPI CSI-2, `ov5640` and `meson8-csi2` modules, capture to memory in UYVY; **not yet tested on a panel** |
 | Video decoder | hardware H.264 up to 1920×1080, `meson-vdec` module (V4L2 M2M, for `h264_v4l2m2m`), microcode `meson8_h264.bin`; works on the panel (tsw-panel decodes its live video with it) |
 | Backlight | `tsw-backlight`: auto brightness, dim and off when idle |
-| Network | random MAC per card: created on the first boot, kept in `/etc/default/tsw-mac` |
+| Network | random MAC per card by default, or a build-time fixed address; kept in `/etc/default/tsw-mac` |
 | USB | keyboards, mice and other USB devices work when connected (verified) |
 
 The image has no graphical environment. Programs draw directly to `/dev/dri/card0`.
@@ -119,6 +119,7 @@ Options (environment variables):
 | `DEBIAN_KEYRING=file` | Debian keys: Ubuntu 22.04 has no bookworm key, use the file from the Debian 12 `debian-archive-keyring` package |
 | `PASSWORD=...` | password of `root` and `tsw` (default `tsw`, change it) |
 | `SSH_PUBLIC_KEY=file` | optional OpenSSH public key installed for the image user (default: none) |
+| `TSW_MAC_ADDRESS=02:12:34:56:78:9a` | fixed nonzero unicast Ethernet MAC (default: random per card on first boot) |
 | `SND_VOLUME=60%` | volume at start |
 | `NEW_HOSTNAME=...` | hostname (default `tsw-1060`, the same on every panel) |
 
@@ -126,6 +127,9 @@ Log in as `tsw` or `root` over SSH (address from DHCP), on the screen or through
 Public-key SSH authentication is enabled; a key is installed for `tsw` only when `SSH_PUBLIC_KEY`
 is supplied. Password login is unchanged. The private key stays on the build host. SSH host keys are
 generated separately on each card's first boot.
+
+When `TSW_MAC_ADDRESS` is set, every card written from that image uses the same address. Use a unique
+address per panel to avoid network conflicts; an unset or empty value keeps the random-per-card behavior.
 
 ## Layout
 

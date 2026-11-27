@@ -26,13 +26,14 @@
 #                      debian-archive-keyring.gpg from the Debian 12 package)
 #   PASSWORD=...       password of root and tsw (default tsw)
 #   SSH_PUBLIC_KEY=file  optional public key for the image user (default: none)
+#   TSW_MAC_ADDRESS=xx:xx:xx:xx:xx:xx  fixed Ethernet MAC (default: random per card)
 #   VDEC_FW_SRC=dir    vendor H.264 microcode headers (m8/ucode/h264) instead of downloading them
 #
 # Details handled here (all verified on a panel):
 #   * Boot: Crestron U-Boot rewrites bootcmd itself -> ";run boot_mainline" at the end of preboot.
 #   * Memory: the DTB has linux,usable-memory-range (the first 2 MiB are firmware).
 #   * Display: simpledrm on the U-Boot buffer @0x07900000 (+ clk_ignore_unused pd_ignore_unused).
-#   * Network: RMII; random MAC, one per card (tsw-mac, /etc/default/tsw-mac);
+#   * Network: RMII; random MAC per card or fixed at build time (tsw-mac, /etc/default/tsw-mac);
 #     the interface name is fixed by net.ifnames=0 -> eth0.
 #   * Sound: the bootloader leaves JTAG on GPIOAO_8..11 (the I2S lines) -> tsw-jtag-off service;
 #     the AIU FIFO interrupt on Meson8 does not follow periods -> hrtimer patch in the kernel;
@@ -74,6 +75,7 @@ NEW_HOSTNAME="${NEW_HOSTNAME:-tsw-1060}"
 USER_NAME="${USER_NAME:-tsw}"
 PASSWORD="${PASSWORD:-tsw}"
 SSH_PUBLIC_KEY="${SSH_PUBLIC_KEY:-}"
+TSW_MAC_ADDRESS="${TSW_MAC_ADDRESS:-}"
 DTB_DEFAULT="${DTB_DEFAULT:-dsp}"
 SND_VOLUME="${SND_VOLUME:-60%}"
 CROSS=arm-linux-gnueabihf-
@@ -97,6 +99,12 @@ log()  { echo -e "\n\033[1;32m==> $*\033[0m"; }
 warn() { echo -e "\033[1;33m  warning: $*\033[0m"; }
 die()  { echo -e "\n\033[1;31mERROR: $*\033[0m" >&2; exit 1; }
 
+validate_tsw_mac() {
+  [[ "$1" =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]] &&
+    (( (16#${1:0:2} & 1) == 0 )) &&
+    [[ "${1,,}" != 00:00:00:00:00:00 ]]
+}
+
 [ "$(id -u)" = 0 ] || die "root is required (sudo)"
 for f in "$KIN/meson8m2-crestron-tsw1060.dts" "$KIN/meson8m2-crestron-tsw1060-tfadsp.dts" "$KIN/config-tsw1060"; do
   [ -f "$f" ] || die "missing $f (the kernel folder next to this script)"
@@ -116,6 +124,9 @@ if [ "$KERNEL_ONLY" != 1 ]; then
     [ -f "$f" ] || die "missing $f (the kit folders next to this script)"
   done
   case "$DTB_DEFAULT" in dsp|bypass) ;; *) die "DTB_DEFAULT: dsp or bypass" ;; esac
+  if [ -n "$TSW_MAC_ADDRESS" ]; then
+    validate_tsw_mac "$TSW_MAC_ADDRESS" || die "TSW_MAC_ADDRESS must be a nonzero unicast MAC in xx:xx:xx:xx:xx:xx format"
+  fi
   if [ -n "$SSH_PUBLIC_KEY" ]; then
     [ -r "$SSH_PUBLIC_KEY" ] || die "cannot read SSH public key: $SSH_PUBLIC_KEY"
     command -v ssh-keygen >/dev/null || die "ssh-keygen is required to validate the SSH public key"
@@ -373,9 +384,12 @@ install -m 644 "$BTN/tsw-buttons.default" "$ROOT/etc/default/tsw-buttons"
 install -m 644 "$BTN/tsw-buttons.service" "$ROOT/etc/systemd/system/"
 echo uinput > "$ROOT/etc/modules-load.d/tsw-buttons.conf"
 
-# MAC: random, created on the first boot (not in the image: every card gets its own)
+# MAC: a supplied address, or a random address created on the first boot.
 install -m 755 "$NET/tsw-mac" "$ROOT/usr/local/sbin/tsw-mac"
 install -m 644 "$NET/tsw-mac.service" "$ROOT/etc/systemd/system/"
+if [ -n "$TSW_MAC_ADDRESS" ]; then
+  printf 'MAC=%s\n' "$TSW_MAC_ADDRESS" > "$ROOT/etc/default/tsw-mac"
+fi
 
 # Microphone: see mic/ (no PulseAudio source yet: the ZL38051 gain is not tuned)
 echo snd-tsw-audin > "$ROOT/etc/modules-load.d/tsw-mic.conf"
