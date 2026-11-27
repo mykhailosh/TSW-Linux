@@ -136,6 +136,7 @@ Options (environment variables):
 | `TSW_MAC_ADDRESS=02:12:34:56:78:9a` | fixed nonzero unicast Ethernet MAC (default: random per card on first boot) |
 | `ADDL_PACKAGES="pkg1 pkg2"` | additional Debian package names to install in the image (default: none; optional `:architecture` suffix) |
 | `USE_PLYMOUTH=1` | show the boot logo with Plymouth instead of routine boot messages (default `1`; set `0` for the previous console output) |
+| `TSW_TIMEZONE=America/New_York` | IANA timezone for the image (default `Etc/UTC`) |
 | `SND_VOLUME=60%` | volume at start |
 | `NEW_HOSTNAME=...` | hostname (default `tsw-1060`, the same on every panel) |
 
@@ -151,6 +152,10 @@ access to the panel and its login credentials accordingly.
 
 When `TSW_MAC_ADDRESS` is set, every card written from that image uses the same address. Use a unique
 address per panel to avoid network conflicts; an unset or empty value keeps the random-per-card behavior.
+
+Set `TSW_TIMEZONE` to a timezone provided by the image's Debian `tzdata` package; an unknown timezone
+stops the build. The timezone controls local time display, including daylight saving time; NTP continues
+to set the system clock normally. Check the result on the panel with `timedatectl`.
 
 The top side button toggles the backlight by default; set `MAP_POWER_TO_F12=1` at build time to emit
 F12 instead. The remaining buttons emit F13–F16. When backlight wake events are configured to be

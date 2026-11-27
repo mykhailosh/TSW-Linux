@@ -31,6 +31,7 @@
 #   TSW_MAC_ADDRESS=xx:xx:xx:xx:xx:xx  fixed Ethernet MAC (default: random per card)
 #   ADDL_PACKAGES="pkg1 pkg2"  additional Debian packages for the image (default: none)
 #   USE_PLYMOUTH=1|0  graphical boot splash (default 1)
+#   TSW_TIMEZONE=zone  IANA timezone for the image (default: Etc/UTC)
 #   VDEC_FW_SRC=dir    vendor H.264 microcode headers (m8/ucode/h264) instead of downloading them
 #
 # Details handled here (all verified on a panel):
@@ -88,6 +89,7 @@ SSH_PUBLIC_KEY="${SSH_PUBLIC_KEY:-}"
 TSW_MAC_ADDRESS="${TSW_MAC_ADDRESS:-}"
 ADDL_PACKAGES="${ADDL_PACKAGES:-}"
 USE_PLYMOUTH="${USE_PLYMOUTH:-1}"
+TSW_TIMEZONE="${TSW_TIMEZONE:-Etc/UTC}"
 DTB_DEFAULT="${DTB_DEFAULT:-dsp}"
 SND_VOLUME="${SND_VOLUME:-60%}"
 CROSS=arm-linux-gnueabihf-
@@ -103,7 +105,7 @@ INITARGS="root=/dev/mmcblk0p2 rootwait rw rootfstype=ext4 console=tty0 console=t
 BOOT_MAINLINE="mmcinfo;fatload mmc 0 $KADDR UIMAGE.TSW;fatload mmc 0 $DADDR TSW1060.DTB;bootm $KADDR - $DADDR"
 
 PACKAGES="systemd,systemd-sysv,dbus,ifupdown,isc-dhcp-client,\
-openssh-server,sudo,iproute2,iputils-ping,procps,psmisc,nano,vim,less,kmod,netbase,ca-certificates,wget,\
+openssh-server,sudo,iproute2,iputils-ping,procps,psmisc,nano,vim,less,kmod,netbase,ca-certificates,wget,tzdata,\
 libubootenv-tool,ntpsec-ntpdate,i2c-tools,gpiod,evtest,e2fsprogs,fdisk,dosfstools,python3,alsa-utils,flac,usbutils,v4l-utils"
 CHROOT_PACKAGES="udev pulseaudio pulseaudio-utils libasound2-plugins"
 
@@ -139,6 +141,9 @@ if [ "$KERNEL_ONLY" != 1 ]; then
   case "$SUDO_NOPASSWD" in 0|1) ;; *) die "SUDO_NOPASSWD must be 0 or 1" ;; esac
   case "$MAP_POWER_TO_F12" in 0|1) ;; *) die "MAP_POWER_TO_F12 must be 0 or 1" ;; esac
   case "$USE_PLYMOUTH" in 0|1) ;; *) die "USE_PLYMOUTH must be 0 or 1" ;; esac
+  [[ "$TSW_TIMEZONE" =~ ^[A-Za-z0-9_+.-]+(/[A-Za-z0-9_+.-]+)*$ &&
+     "/$TSW_TIMEZONE/" != *"/../"* && "/$TSW_TIMEZONE/" != *"/./"* ]] ||
+    die "TSW_TIMEZONE must be a timezone name such as America/New_York"
   if [ "$USE_PLYMOUTH" = 1 ]; then
     for f in "$HERE/logo/logo.bmp" "$HERE/plymouth/tsw.plymouth" "$HERE/plymouth/tsw.script"; do
       [ -f "$f" ] || die "missing $f (required for Plymouth)"
@@ -475,6 +480,14 @@ apt-get clean
 EOF
 chroot "$ROOT" /bin/sh /tmp/setup.sh
 rm -f "$ROOT/tmp/setup.sh"
+
+# Set the timezone after package installation so tzdata cannot overwrite it.
+ZONE_DIR="$(realpath -e "$ROOT/usr/share/zoneinfo")" || die "tzdata zoneinfo directory is missing"
+ZONE_FILE="$(realpath -e "$ZONE_DIR/$TSW_TIMEZONE")" || die "unknown TSW_TIMEZONE: $TSW_TIMEZONE"
+case "$ZONE_FILE" in "$ZONE_DIR"/*) ;; *) die "TSW_TIMEZONE resolves outside the zoneinfo directory" ;; esac
+[ -f "$ZONE_FILE" ] && [ "$(head -c 4 "$ZONE_FILE")" = TZif ] || die "invalid TSW_TIMEZONE: $TSW_TIMEZONE"
+ln -sfn "/usr/share/zoneinfo/$TSW_TIMEZONE" "$ROOT/etc/localtime"
+printf '%s\n' "$TSW_TIMEZONE" > "$ROOT/etc/timezone"
 
 # Plymouth starts from the root filesystem; this image does not boot an initramfs.
 if [ "$USE_PLYMOUTH" = 1 ]; then
