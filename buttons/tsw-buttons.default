@@ -4,7 +4,7 @@ BUTTON_X=1320                  # the buttons are reported as touches at this x (
 BUTTON_Y=100 250 400 550 700   # ... and these y, top to bottom
 BUTTON_TOL=0                   # allowed deviation of x/y
 # Per button, top to bottom: POWER (screen on/off via tsw-backlight), NONE, a key name
-# (F13..F24, HOMEPAGE, UP, DOWN, VOLUMEUP, VOLUMEDOWN, ENTER, ESC, BACK, ...) or a Linux key code.
+# (F12..F24, HOMEPAGE, UP, DOWN, VOLUMEUP, VOLUMEDOWN, ENTER, ESC, BACK, ...) or a Linux key code.
 KEYS=POWER F13 F14 F15 F16
 LIGHT=yes                      # drive the button light (PWM_C)
 LIGHT_ON=keep                  # duty % while the screen is on (keep = as left by U-Boot)

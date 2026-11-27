@@ -123,6 +123,7 @@ Options (environment variables):
 | `DEBIAN_KEYRING=file` | Debian keys: Ubuntu 22.04 has no bookworm key, use the file from the Debian 12 `debian-archive-keyring` package |
 | `PASSWORD=...` | password of `root` and `tsw` (default `tsw`, change it) |
 | `SUDO_NOPASSWD=1` | allow members of the sudo group to use sudo without a password (default `1`; set `0` to require a password) |
+| `MAP_POWER_TO_F12=1` | emit F12 from the top side button instead of toggling the backlight (default `0`) |
 | `SSH_PUBLIC_KEY=file` | optional OpenSSH public key installed for the image user (default: none) |
 | `TSW_MAC_ADDRESS=02:12:34:56:78:9a` | fixed nonzero unicast Ethernet MAC (default: random per card on first boot) |
 | `SND_VOLUME=60%` | volume at start |
@@ -138,6 +139,12 @@ access to the panel and its login credentials accordingly.
 
 When `TSW_MAC_ADDRESS` is set, every card written from that image uses the same address. Use a unique
 address per panel to avoid network conflicts; an unset or empty value keeps the random-per-card behavior.
+
+The top side button toggles the backlight by default; set `MAP_POWER_TO_F12=1` at build time to emit
+F12 instead. The remaining buttons emit F13–F16. When backlight wake events are configured to be
+swallowed, the first key press only wakes the screen. Existing installations retain their settings on
+reinstall; change the first entry in `/etc/default/tsw-buttons` and restart `tsw-buttons.service` to
+change its action.
 
 ## Layout
 

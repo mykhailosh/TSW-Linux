@@ -26,6 +26,7 @@
 #                      debian-archive-keyring.gpg from the Debian 12 package)
 #   PASSWORD=...       password of root and tsw (default tsw)
 #   SUDO_NOPASSWD=1|0  allow sudo group passwordless sudo (default 1)
+#   MAP_POWER_TO_F12=1|0  map the top side button to F12 (default 0)
 #   SSH_PUBLIC_KEY=file  optional public key for the image user (default: none)
 #   TSW_MAC_ADDRESS=xx:xx:xx:xx:xx:xx  fixed Ethernet MAC (default: random per card)
 #   VDEC_FW_SRC=dir    vendor H.264 microcode headers (m8/ucode/h264) instead of downloading them
@@ -80,6 +81,7 @@ NEW_HOSTNAME="${NEW_HOSTNAME:-tsw-1060}"
 USER_NAME="${USER_NAME:-tsw}"
 PASSWORD="${PASSWORD:-tsw}"
 SUDO_NOPASSWD="${SUDO_NOPASSWD:-1}"
+MAP_POWER_TO_F12="${MAP_POWER_TO_F12:-0}"
 SSH_PUBLIC_KEY="${SSH_PUBLIC_KEY:-}"
 TSW_MAC_ADDRESS="${TSW_MAC_ADDRESS:-}"
 DTB_DEFAULT="${DTB_DEFAULT:-dsp}"
@@ -131,6 +133,7 @@ if [ "$KERNEL_ONLY" != 1 ]; then
   done
   case "$DTB_DEFAULT" in dsp|bypass) ;; *) die "DTB_DEFAULT: dsp or bypass" ;; esac
   case "$SUDO_NOPASSWD" in 0|1) ;; *) die "SUDO_NOPASSWD must be 0 or 1" ;; esac
+  case "$MAP_POWER_TO_F12" in 0|1) ;; *) die "MAP_POWER_TO_F12 must be 0 or 1" ;; esac
   if [ -n "$TSW_MAC_ADDRESS" ]; then
     validate_tsw_mac "$TSW_MAC_ADDRESS" || die "TSW_MAC_ADDRESS must be a nonzero unicast MAC in xx:xx:xx:xx:xx:xx format"
   fi
@@ -388,6 +391,10 @@ install -m 644 "$BKL/tsw-backlight.service" "$ROOT/etc/systemd/system/"
 # Side buttons: see buttons/
 install -m 755 "$BTN/tsw-buttons" "$ROOT/usr/local/bin/tsw-buttons"
 install -m 644 "$BTN/tsw-buttons.default" "$ROOT/etc/default/tsw-buttons"
+if [ "$MAP_POWER_TO_F12" = 1 ]; then
+  grep -q '^KEYS=POWER ' "$ROOT/etc/default/tsw-buttons" || die "unexpected side button mapping"
+  sed -i 's/^KEYS=POWER /KEYS=F12 /' "$ROOT/etc/default/tsw-buttons"
+fi
 install -m 644 "$BTN/tsw-buttons.service" "$ROOT/etc/systemd/system/"
 echo uinput > "$ROOT/etc/modules-load.d/tsw-buttons.conf"
 
