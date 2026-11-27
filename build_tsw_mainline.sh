@@ -352,6 +352,21 @@ iface eth0 inet dhcp
     # hwaddress ether xx:xx:xx:xx:xx:xx
 EOF
 
+# Show the current Ethernet address at the login prompt and refresh it after DHCP changes.
+install -d -m 755 "$ROOT/etc/issue.d" "$ROOT/etc/dhcp/dhclient-exit-hooks.d"
+install -m 644 /dev/stdin "$ROOT/etc/issue.d/tsw-ip.issue" <<'EOF'
+IP address (eth0): \4{eth0}
+
+EOF
+install -m 755 /dev/stdin "$ROOT/etc/dhcp/dhclient-exit-hooks.d/tsw-issue" <<'EOF'
+#!/bin/sh
+case "${interface:-}:${reason:-}" in
+    eth0:BOUND|eth0:RENEW|eth0:REBIND|eth0:REBOOT|eth0:EXPIRE|eth0:FAIL|eth0:RELEASE|eth0:STOP|eth0:TIMEOUT)
+        /sbin/agetty --reload
+        ;;
+esac
+EOF
+
 # U-Boot environment on the microSD (mmcblk0 = card, mmcblk1 = eMMC)
 echo '/dev/mmcblk0  0x100000  0x10000  0x10000' > "$ROOT/etc/fw_env.config"
 

@@ -140,6 +140,8 @@ Options (environment variables):
 | `NEW_HOSTNAME=...` | hostname (default `tsw-1060`, the same on every panel) |
 
 Log in as `tsw` or `root` over SSH (address from DHCP), on the screen or through UART `ttyAML0` at 115200.
+The login banner shows the IPv4 address of `eth0`; it refreshes when DHCP changes the address if
+the login prompt is still idle.
 Public-key SSH authentication is enabled; a key is installed for `tsw` only when `SSH_PUBLIC_KEY`
 is supplied. Password login is unchanged. The private key stays on the build host. SSH host keys are
 generated separately on each card's first boot.
