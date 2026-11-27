@@ -106,6 +106,7 @@ if [ "$KERNEL_ONLY" != 1 ]; then
   [ -f "$SRC_IMG" ] || die "original image not found: $SRC_IMG"
   [ "$(realpath "$SRC_IMG")" != "$(realpath -m "$OUT_IMG")" ] || die "the output file is the same as the input"
   [ ! -e "$OUT_IMG" ] || die "$OUT_IMG already exists: delete it or choose another name"
+  [ ! -e "$WORK/rootfs" ] || die "$WORK/rootfs already exists: delete it or set WORK=another_folder"
   for f in "$SND"/{tsw-tfa,tsw-tfa-jabil.json,tsw-jtag-off,tsw-sound,tsw-jtag-off.service,tsw-sound.service,tsw-sound.default,system.pa,tsw.conf,client.conf,asound.conf} \
            "$BKL"/{tsw-backlight,tsw-backlight.default,tsw-backlight.service} \
            "$BTN"/{tsw-buttons,tsw-buttons.default,tsw-buttons.service} "$MIC/tsw-mic-check" "$VDEC/tsw-vdec-check" \
