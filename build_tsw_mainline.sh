@@ -25,6 +25,7 @@
 #   DEBIAN_KEYRING=file  Debian keys for debootstrap (Ubuntu 22.04 has no bookworm key: use
 #                      debian-archive-keyring.gpg from the Debian 12 package)
 #   PASSWORD=...       password of root and tsw (default tsw)
+#   SUDO_NOPASSWD=1|0  allow sudo group passwordless sudo (default 1)
 #   SSH_PUBLIC_KEY=file  optional public key for the image user (default: none)
 #   TSW_MAC_ADDRESS=xx:xx:xx:xx:xx:xx  fixed Ethernet MAC (default: random per card)
 #   VDEC_FW_SRC=dir    vendor H.264 microcode headers (m8/ucode/h264) instead of downloading them
@@ -74,6 +75,7 @@ DEBIAN_KEYRING="${DEBIAN_KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg
 NEW_HOSTNAME="${NEW_HOSTNAME:-tsw-1060}"
 USER_NAME="${USER_NAME:-tsw}"
 PASSWORD="${PASSWORD:-tsw}"
+SUDO_NOPASSWD="${SUDO_NOPASSWD:-1}"
 SSH_PUBLIC_KEY="${SSH_PUBLIC_KEY:-}"
 TSW_MAC_ADDRESS="${TSW_MAC_ADDRESS:-}"
 DTB_DEFAULT="${DTB_DEFAULT:-dsp}"
@@ -124,6 +126,7 @@ if [ "$KERNEL_ONLY" != 1 ]; then
     [ -f "$f" ] || die "missing $f (the kit folders next to this script)"
   done
   case "$DTB_DEFAULT" in dsp|bypass) ;; *) die "DTB_DEFAULT: dsp or bypass" ;; esac
+  case "$SUDO_NOPASSWD" in 0|1) ;; *) die "SUDO_NOPASSWD must be 0 or 1" ;; esac
   if [ -n "$TSW_MAC_ADDRESS" ]; then
     validate_tsw_mac "$TSW_MAC_ADDRESS" || die "TSW_MAC_ADDRESS must be a nonzero unicast MAC in xx:xx:xx:xx:xx:xx format"
   fi
@@ -419,6 +422,14 @@ apt-get clean
 EOF
 chroot "$ROOT" /bin/sh /tmp/setup.sh
 rm -f "$ROOT/tmp/setup.sh"
+
+# Optionally allow members of the sudo group to administer the panel without a password.
+if [ "$SUDO_NOPASSWD" = 1 ]; then
+  install -m 440 /dev/stdin "$ROOT/etc/sudoers.d/90-tsw-sudo" <<'EOF'
+%sudo ALL=(ALL:ALL) NOPASSWD: ALL
+EOF
+  chroot "$ROOT" /usr/sbin/visudo -c
+fi
 
 # Public-key SSH login for the image user. Host keys are still generated on first boot.
 install -d -m 755 "$ROOT/etc/ssh/sshd_config.d"

@@ -118,6 +118,7 @@ Options (environment variables):
 | `VDEC_FW_SRC=folder` | H.264 microcode headers (`m8/ucode/h264` of the vendor 3.10 kernel) instead of downloading them |
 | `DEBIAN_KEYRING=file` | Debian keys: Ubuntu 22.04 has no bookworm key, use the file from the Debian 12 `debian-archive-keyring` package |
 | `PASSWORD=...` | password of `root` and `tsw` (default `tsw`, change it) |
+| `SUDO_NOPASSWD=1` | allow members of the sudo group to use sudo without a password (default `1`; set `0` to require a password) |
 | `SSH_PUBLIC_KEY=file` | optional OpenSSH public key installed for the image user (default: none) |
 | `TSW_MAC_ADDRESS=02:12:34:56:78:9a` | fixed nonzero unicast Ethernet MAC (default: random per card on first boot) |
 | `SND_VOLUME=60%` | volume at start |
@@ -127,6 +128,9 @@ Log in as `tsw` or `root` over SSH (address from DHCP), on the screen or through
 Public-key SSH authentication is enabled; a key is installed for `tsw` only when `SSH_PUBLIC_KEY`
 is supplied. Password login is unchanged. The private key stays on the build host. SSH host keys are
 generated separately on each card's first boot.
+By default, members of the `sudo` group, including `tsw`, can run any command as root without a
+password. Set `SUDO_NOPASSWD=0` when building to retain Debian's password requirement. Protect
+access to the panel and its login credentials accordingly.
 
 When `TSW_MAC_ADDRESS` is set, every card written from that image uses the same address. Use a unique
 address per panel to avoid network conflicts; an unset or empty value keeps the random-per-card behavior.
