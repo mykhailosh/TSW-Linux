@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/bin" "$tmp/work/rootfs"
-for folder in kernel sound backlight buttons mic net vdec; do
+for folder in kernel sound backlight buttons mic net vdec rootfs; do
     ln -s "$repo/$folder" "$tmp/$folder"
 done
 printf '#!/bin/sh\necho 0\n' > "$tmp/bin/id"
@@ -33,4 +33,13 @@ output=$(run env KERNEL_ONLY=1)
 rmdir "$tmp/work/rootfs"
 output=$(run env)
 [[ "$output" == *"preflight passed"* ]]
+
+rm "$tmp/rootfs"
+mkdir "$tmp/rootfs"
+cp "$repo/rootfs/tsw-expand-root" "$tmp/rootfs/"
+if output=$(run env); then
+    echo "missing expansion service was accepted" >&2
+    exit 1
+fi
+[[ "$output" == *"missing $tmp/rootfs/tsw-expand-root.service"* ]]
 echo "Build preflight tests passed"

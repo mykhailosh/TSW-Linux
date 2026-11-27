@@ -100,7 +100,7 @@ BOOT_MAINLINE="mmcinfo;fatload mmc 0 $KADDR UIMAGE.TSW;fatload mmc 0 $DADDR TSW1
 
 PACKAGES="systemd,systemd-sysv,dbus,ifupdown,isc-dhcp-client,\
 openssh-server,sudo,iproute2,iputils-ping,procps,psmisc,nano,vim,less,kmod,netbase,ca-certificates,wget,\
-libubootenv-tool,ntpsec-ntpdate,i2c-tools,gpiod,evtest,e2fsprogs,dosfstools,python3,alsa-utils,flac,usbutils,v4l-utils"
+libubootenv-tool,ntpsec-ntpdate,i2c-tools,gpiod,evtest,e2fsprogs,fdisk,dosfstools,python3,alsa-utils,flac,usbutils,v4l-utils"
 CHROOT_PACKAGES="udev pulseaudio pulseaudio-utils libasound2-plugins"
 
 log()  { echo -e "\n\033[1;32m==> $*\033[0m"; }
@@ -128,7 +128,7 @@ if [ "$KERNEL_ONLY" != 1 ]; then
   for f in "$SND"/{tsw-tfa,tsw-tfa-jabil.json,tsw-jtag-off,tsw-sound,tsw-jtag-off.service,tsw-sound.service,tsw-sound.default,system.pa,tsw.conf,client.conf,asound.conf} \
            "$BKL"/{tsw-backlight,tsw-backlight.default,tsw-backlight.service} \
            "$BTN"/{tsw-buttons,tsw-buttons.default,tsw-buttons.service} "$MIC/tsw-mic-check" "$VDEC/tsw-vdec-check" \
-           "$NET"/{tsw-mac,tsw-mac.service}; do
+           "$NET"/{tsw-mac,tsw-mac.service} "$HERE"/rootfs/{tsw-expand-root,tsw-expand-root.service}; do
     [ -f "$f" ] || die "missing $f (the kit folders next to this script)"
   done
   case "$DTB_DEFAULT" in dsp|bypass) ;; *) die "DTB_DEFAULT: dsp or bypass" ;; esac
@@ -313,6 +313,10 @@ tmpfs           /tmp       tmpfs  defaults,nosuid,nodev               0 0
 EOF
 mkdir -p "$ROOT/boot/fat"
 
+# Expand only the SD card's root partition and filesystem on first boot.
+install -m 755 "$HERE/rootfs/tsw-expand-root" "$ROOT/usr/local/sbin/tsw-expand-root"
+install -m 644 "$HERE/rootfs/tsw-expand-root.service" "$ROOT/etc/systemd/system/"
+
 # Network: RMII + SMSC LAN8720, the MAC is set by the tsw-mac service (net/). net.ifnames=0 on the kernel command line ->
 # the interface is always eth0 (otherwise udev calls it end0).
 cat > "$ROOT/etc/network/interfaces" <<'EOF'
@@ -426,7 +430,7 @@ echo "root:$PASSWORD" | chpasswd
 echo "$USER_NAME:$PASSWORD" | chpasswd
 systemctl set-default multi-user.target
 systemctl --global disable pulseaudio.service pulseaudio.socket 2>/dev/null || true
-systemctl enable serial-getty@ttyAML0.service tsw-firstboot.service tsw-bootok.service tsw-mac.service
+systemctl enable serial-getty@ttyAML0.service tsw-firstboot.service tsw-bootok.service tsw-mac.service tsw-expand-root.service
 systemctl enable tsw-jtag-off.service tsw-sound.service tsw-backlight.service tsw-buttons.service
 rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
 apt-get clean

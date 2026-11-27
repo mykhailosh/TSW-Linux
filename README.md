@@ -112,6 +112,14 @@ Write the result to a separate microSD of 4 GB or more and keep the original car
 own tools (cross compiler, debootstrap, qemu-user-static, mtools). The work folder is
 `tsw-mainline-build/`; to build again, delete `rootfs` in it.
 
+On the first boot, the image expands the SD card's partition 2 and its ext4 root filesystem to use
+the available card space. It checks that the mounted root is on the SD card before writing; the eMMC,
+FAT partition and U-Boot environment are not resized. MBR limits the partition size to 2 TiB.
+If the kernel cannot refresh the mounted partition, expansion fails safely and retries on the next boot.
+Check the result with `lsblk`, `df -h /` and `systemctl status tsw-expand-root.service`; errors are
+available via `journalctl -u tsw-expand-root.service`. Once complete, the service does not run again,
+so a card cloned to a larger card needs its `/var/lib/tsw-expand-root.done` marker removed before rebooting.
+
 Options (environment variables):
 
 | Option | Meaning |
@@ -156,6 +164,7 @@ change its action.
 | `buttons/` | `tsw-buttons` | `sh install.sh` |
 | `mic/` | `snd-tsw-audin` driver, `tsw-mic-check` | `make WORK=<build folder>`, then `sh install.sh` |
 | `net/` | `tsw-mac` | `sh install.sh` |
+| `rootfs/` | first-boot SD root filesystem expansion | through a build only |
 | `camera/` | `tsw-cam-diag.py`: clocks, receiver and sensor registers during a capture | copy, run as root |
 | `vdec/` | `make-meson8-h264-fw.py` (decoder microcode), `tsw-vdec-check` | the build installs the microcode; copy the check, run as root |
 | `logo/` | `logo.bmp` (U-Boot boot logo), `make-logo.py` to make one from a picture | `sh install.sh` (`sh install.sh remove` = Crestron logo) |
