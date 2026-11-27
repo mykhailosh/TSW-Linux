@@ -98,6 +98,12 @@ not in this repository. If it is not a Crestron card image, the build stops at t
 sudo ./build_tsw_mainline.sh <Crestron card image> tsw-1060.img
 ```
 
+To include an SSH public key, pass its path explicitly:
+
+```bash
+sudo SSH_PUBLIC_KEY="$HOME/.ssh/id_ed25519.pub" ./build_tsw_mainline.sh <Crestron card image> tsw-1060.img
+```
+
 Write the result to a separate microSD of 4 GB or more and keep the original card. The script installs its
 own tools (cross compiler, debootstrap, qemu-user-static, mtools). The work folder is
 `tsw-mainline-build/`; to build again, delete `rootfs` in it.
@@ -112,10 +118,14 @@ Options (environment variables):
 | `VDEC_FW_SRC=folder` | H.264 microcode headers (`m8/ucode/h264` of the vendor 3.10 kernel) instead of downloading them |
 | `DEBIAN_KEYRING=file` | Debian keys: Ubuntu 22.04 has no bookworm key, use the file from the Debian 12 `debian-archive-keyring` package |
 | `PASSWORD=...` | password of `root` and `tsw` (default `tsw`, change it) |
+| `SSH_PUBLIC_KEY=file` | optional OpenSSH public key installed for the image user (default: none) |
 | `SND_VOLUME=60%` | volume at start |
 | `NEW_HOSTNAME=...` | hostname (default `tsw-1060`, the same on every panel) |
 
 Log in as `tsw` or `root` over SSH (address from DHCP), on the screen or through UART `ttyAML0` at 115200.
+Public-key SSH authentication is enabled; a key is installed for `tsw` only when `SSH_PUBLIC_KEY`
+is supplied. Password login is unchanged. The private key stays on the build host. SSH host keys are
+generated separately on each card's first boot.
 
 ## Layout
 

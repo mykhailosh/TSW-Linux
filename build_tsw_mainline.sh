@@ -25,6 +25,7 @@
 #   DEBIAN_KEYRING=file  Debian keys for debootstrap (Ubuntu 22.04 has no bookworm key: use
 #                      debian-archive-keyring.gpg from the Debian 12 package)
 #   PASSWORD=...       password of root and tsw (default tsw)
+#   SSH_PUBLIC_KEY=file  optional public key for the image user (default: none)
 #   VDEC_FW_SRC=dir    vendor H.264 microcode headers (m8/ucode/h264) instead of downloading them
 #
 # Details handled here (all verified on a panel):
@@ -72,6 +73,7 @@ DEBIAN_KEYRING="${DEBIAN_KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg
 NEW_HOSTNAME="${NEW_HOSTNAME:-tsw-1060}"
 USER_NAME="${USER_NAME:-tsw}"
 PASSWORD="${PASSWORD:-tsw}"
+SSH_PUBLIC_KEY="${SSH_PUBLIC_KEY:-}"
 DTB_DEFAULT="${DTB_DEFAULT:-dsp}"
 SND_VOLUME="${SND_VOLUME:-60%}"
 CROSS=arm-linux-gnueabihf-
@@ -114,6 +116,12 @@ if [ "$KERNEL_ONLY" != 1 ]; then
     [ -f "$f" ] || die "missing $f (the kit folders next to this script)"
   done
   case "$DTB_DEFAULT" in dsp|bypass) ;; *) die "DTB_DEFAULT: dsp or bypass" ;; esac
+  if [ -n "$SSH_PUBLIC_KEY" ]; then
+    [ -r "$SSH_PUBLIC_KEY" ] || die "cannot read SSH public key: $SSH_PUBLIC_KEY"
+    command -v ssh-keygen >/dev/null || die "ssh-keygen is required to validate the SSH public key"
+    awk 'NF { n++; if ($1 !~ /^(ssh-|ecdsa-|sk-)/) exit 1 } END { if (n != 1) exit 1 }' "$SSH_PUBLIC_KEY" &&
+      ssh-keygen -lf "$SSH_PUBLIC_KEY" >/dev/null 2>&1 || die "SSH_PUBLIC_KEY must contain one valid OpenSSH public key"
+  fi
 fi
 
 # --- 0. U-Boot environment: read/write directly in the image (CRC32 + name=value\0...) ----
@@ -397,6 +405,18 @@ apt-get clean
 EOF
 chroot "$ROOT" /bin/sh /tmp/setup.sh
 rm -f "$ROOT/tmp/setup.sh"
+
+# Public-key SSH login for the image user. Host keys are still generated on first boot.
+install -d -m 755 "$ROOT/etc/ssh/sshd_config.d"
+printf 'PubkeyAuthentication yes\n' > "$ROOT/etc/ssh/sshd_config.d/00-tsw-pubkey.conf"
+if [ -n "$SSH_PUBLIC_KEY" ]; then
+  USER_UID="$(chroot "$ROOT" id -u "$USER_NAME")"
+  USER_GID="$(chroot "$ROOT" id -g "$USER_NAME")"
+  USER_HOME="$(chroot "$ROOT" getent passwd "$USER_NAME" | cut -d: -f6)"
+  [ -n "$USER_HOME" ] && [[ "$USER_HOME" = /* ]] || die "cannot determine image user home for $USER_NAME"
+  install -d -m 700 -o "$USER_UID" -g "$USER_GID" "$ROOT$USER_HOME/.ssh"
+  install -m 600 -o "$USER_UID" -g "$USER_GID" "$SSH_PUBLIC_KEY" "$ROOT$USER_HOME/.ssh/authorized_keys"
+fi
 
 # Sound settings: after installing pulseaudio (the package ships its own versions)
 [ -f "$ROOT/etc/pulse/system.pa.orig" ] || cp "$ROOT/etc/pulse/system.pa" "$ROOT/etc/pulse/system.pa.orig"
