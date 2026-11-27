@@ -1,4 +1,5 @@
 # images and build tree
+.env
 *.img
 *.img.xz
 *_env_original.bin

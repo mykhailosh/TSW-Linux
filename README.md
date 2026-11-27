@@ -94,14 +94,18 @@ You need Debian 12 or Ubuntu 22.04+ on x86_64, root, internet and an **original 
 above). The first 80 MiB come from it: the U-Boot copy, its environment and the FAT partition. That image is
 not in this repository. If it is not a Crestron card image, the build stops at the environment check.
 
+### Optional .env file
+
+Copy `.env.example` to `.env` if needed and uncomment the build overrides you want. The script loads
+`.env` from its own directory automatically and logs when it does. Assignments in the file override
+environment variables; leave an option commented to use the environment or the script's default.
+`.env` is ignored by git because it may contain a password. Only use a trusted file: it is executed
+as shell code with root privileges during a `sudo` build. Use absolute paths for files such as SSH keys.
+
+### Run the build script
+
 ```bash
 sudo ./build_tsw_mainline.sh <Crestron card image> tsw-1060.img
-```
-
-To include an SSH public key, pass its path explicitly:
-
-```bash
-sudo SSH_PUBLIC_KEY="$HOME/.ssh/id_ed25519.pub" ./build_tsw_mainline.sh <Crestron card image> tsw-1060.img
 ```
 
 Write the result to a separate microSD of 4 GB or more and keep the original card. The script installs its

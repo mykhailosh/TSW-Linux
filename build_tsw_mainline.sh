@@ -55,6 +55,10 @@ set -euo pipefail
 SRC_IMG="${1:-}"
 OUT_IMG="${2:-tsw-1060-mainline.img}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -e "$HERE/.env" ]; then
+  . "$HERE/.env"
+  echo "==> Loaded build settings from $HERE/.env"
+fi
 KIN="$HERE/kernel"                  # dts, patches, kernel configuration
 SND="$HERE/sound"                   # sound
 BKL="$HERE/backlight"               # backlight
