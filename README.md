@@ -134,6 +134,7 @@ Options (environment variables):
 | `MAP_POWER_TO_F12=1` | emit F12 from the top side button instead of toggling the backlight (default `0`) |
 | `SSH_PUBLIC_KEY=file` | optional OpenSSH public key installed for the image user (default: none) |
 | `TSW_MAC_ADDRESS=02:12:34:56:78:9a` | fixed nonzero unicast Ethernet MAC (default: random per card on first boot) |
+| `ADDL_PACKAGES="pkg1 pkg2"` | additional Debian package names to install in the image (default: none; optional `:architecture` suffix) |
 | `SND_VOLUME=60%` | volume at start |
 | `NEW_HOSTNAME=...` | hostname (default `tsw-1060`, the same on every panel) |
 

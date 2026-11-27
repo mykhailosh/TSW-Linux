@@ -29,6 +29,7 @@
 #   MAP_POWER_TO_F12=1|0  map the top side button to F12 (default 0)
 #   SSH_PUBLIC_KEY=file  optional public key for the image user (default: none)
 #   TSW_MAC_ADDRESS=xx:xx:xx:xx:xx:xx  fixed Ethernet MAC (default: random per card)
+#   ADDL_PACKAGES="pkg1 pkg2"  additional Debian packages for the image (default: none)
 #   VDEC_FW_SRC=dir    vendor H.264 microcode headers (m8/ucode/h264) instead of downloading them
 #
 # Details handled here (all verified on a panel):
@@ -84,6 +85,7 @@ SUDO_NOPASSWD="${SUDO_NOPASSWD:-1}"
 MAP_POWER_TO_F12="${MAP_POWER_TO_F12:-0}"
 SSH_PUBLIC_KEY="${SSH_PUBLIC_KEY:-}"
 TSW_MAC_ADDRESS="${TSW_MAC_ADDRESS:-}"
+ADDL_PACKAGES="${ADDL_PACKAGES:-}"
 DTB_DEFAULT="${DTB_DEFAULT:-dsp}"
 SND_VOLUME="${SND_VOLUME:-60%}"
 CROSS=arm-linux-gnueabihf-
@@ -134,6 +136,13 @@ if [ "$KERNEL_ONLY" != 1 ]; then
   case "$DTB_DEFAULT" in dsp|bypass) ;; *) die "DTB_DEFAULT: dsp or bypass" ;; esac
   case "$SUDO_NOPASSWD" in 0|1) ;; *) die "SUDO_NOPASSWD must be 0 or 1" ;; esac
   case "$MAP_POWER_TO_F12" in 0|1) ;; *) die "MAP_POWER_TO_F12 must be 0 or 1" ;; esac
+  [[ "$ADDL_PACKAGES" != *$'\n'* && "$ADDL_PACKAGES" != *$'\r'* ]] ||
+    die "ADDL_PACKAGES must be a whitespace-separated list of Debian package names"
+  read -r -a ADDL_PACKAGE_LIST <<< "$ADDL_PACKAGES"
+  for package in "${ADDL_PACKAGE_LIST[@]}"; do
+    [[ "$package" =~ ^[a-z0-9][a-z0-9+.-]*(:[a-z0-9][a-z0-9-]*)?$ ]] ||
+      die "invalid package name in ADDL_PACKAGES: $package"
+  done
   if [ -n "$TSW_MAC_ADDRESS" ]; then
     validate_tsw_mac "$TSW_MAC_ADDRESS" || die "TSW_MAC_ADDRESS must be a nonzero unicast MAC in xx:xx:xx:xx:xx:xx format"
   fi
@@ -422,7 +431,7 @@ cat > "$ROOT/tmp/setup.sh" <<EOF
 set -e
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 apt-get update
-apt-get install -y --no-install-recommends $CHROOT_PACKAGES
+apt-get install -y --no-install-recommends $CHROOT_PACKAGES ${ADDL_PACKAGE_LIST[*]}
 getent group input >/dev/null || groupadd -r input
 id -u $USER_NAME >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo,video,input,audio,dialout,pulse-access $USER_NAME
 usermod -aG audio,pulse-access root
