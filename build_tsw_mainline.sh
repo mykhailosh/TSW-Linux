@@ -7,7 +7,7 @@
 # What it does (everything from scratch):
 #   1. kernel: v6.12.114 sources + TSW-1060 board description + sound patch (hrtimer for the FIFO),
 #      configuration kernel/config-tsw1060 -> uImage, DTBs (DSP and bypass), modules;
-#   2. Debian 12 root filesystem (systemd, OpenSSH, DHCP on eth0, ntpdate);
+#   2. Debian 12 root filesystem (systemd, OpenSSH, DHCP on eth0, systemd-timesyncd);
 #   3. sound: system-wide PulseAudio (the device never suspends, so the I2S clock never stops),
 #      JTAG off on the I2S lines, TFA9890 amplifiers in DSP mode with the Jabil profile;
 #      backlight (tsw-backlight), side buttons (tsw-buttons), microphone (snd-tsw-audin module),
@@ -104,9 +104,9 @@ KADDR=0x12000000; DADDR=0x11800000
 INITARGS="root=/dev/mmcblk0p2 rootwait rw rootfstype=ext4 console=tty0 console=ttyAML0,115200n8 earlycon clk_ignore_unused pd_ignore_unused fbcon=nodefer net.ifnames=0"
 BOOT_MAINLINE="mmcinfo;fatload mmc 0 $KADDR UIMAGE.TSW;fatload mmc 0 $DADDR TSW1060.DTB;bootm $KADDR - $DADDR"
 
-PACKAGES="systemd,systemd-sysv,dbus,ifupdown,isc-dhcp-client,\
+PACKAGES="systemd,systemd-sysv,systemd-timesyncd,dbus,ifupdown,isc-dhcp-client,\
 openssh-server,sudo,iproute2,iputils-ping,procps,psmisc,nano,vim,less,kmod,netbase,ca-certificates,wget,tzdata,\
-libubootenv-tool,ntpsec-ntpdate,i2c-tools,gpiod,evtest,e2fsprogs,fdisk,dosfstools,python3,alsa-utils,flac,usbutils,v4l-utils"
+libubootenv-tool,i2c-tools,gpiod,evtest,e2fsprogs,fdisk,dosfstools,python3,alsa-utils,flac,usbutils,v4l-utils"
 CHROOT_PACKAGES="udev pulseaudio pulseaudio-utils libasound2-plugins"
 
 log()  { echo -e "\n\033[1;32m==> $*\033[0m"; }
@@ -390,30 +390,21 @@ ExecStart=/usr/bin/ssh-keygen -A
 WantedBy=multi-user.target
 EOF
 
-# Boot finished: reset the U-Boot counters (otherwise U-Boot falls back to golden), then set the time by NTP.
-# The counters go first: they must not depend on the network. ntpdate retries until the network is up.
+# Boot finished: reset the U-Boot counters (otherwise U-Boot falls back to golden).
 cat > "$ROOT/usr/local/sbin/tsw-bootok" <<'EOF'
 #!/bin/sh
-# TSW-1060: boot finished: reset the U-Boot boot counters, then set the time.
+# TSW-1060: boot finished: reset the U-Boot boot counters.
 for v in boot_retry golden_boot_retry; do
     cur=$(fw_printenv -n "$v" 2>/dev/null || echo "?")
     [ "$cur" = "0" ] || fw_setenv "$v" 0
 done
 echo "tsw-bootok: boot complete, boot_retry reset"
-i=0
-until ntpdate -b -t 3 pool.ntp.org >/dev/null 2>&1; do
-    i=$((i+1))
-    [ $i -ge 30 ] && { echo "tsw-bootok: no time from NTP"; exit 0; }
-    sleep 10
-done
-echo "tsw-bootok: time set"
 EOF
 chmod 755 "$ROOT/usr/local/sbin/tsw-bootok"
 cat > "$ROOT/etc/systemd/system/tsw-bootok.service" <<'EOF'
 [Unit]
-Description=TSW-1060: reset boot_retry, set the time
+Description=TSW-1060: reset boot_retry
 After=multi-user.target
-Wants=network-online.target
 
 [Service]
 Type=oneshot
@@ -473,7 +464,7 @@ echo "root:$PASSWORD" | chpasswd
 echo "$USER_NAME:$PASSWORD" | chpasswd
 systemctl set-default multi-user.target
 systemctl --global disable pulseaudio.service pulseaudio.socket 2>/dev/null || true
-systemctl enable serial-getty@ttyAML0.service tsw-firstboot.service tsw-bootok.service tsw-mac.service tsw-expand-root.service
+systemctl enable systemd-timesyncd.service serial-getty@ttyAML0.service tsw-firstboot.service tsw-bootok.service tsw-mac.service tsw-expand-root.service
 systemctl enable tsw-jtag-off.service tsw-sound.service tsw-backlight.service tsw-buttons.service
 rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
 apt-get clean

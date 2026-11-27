@@ -8,7 +8,7 @@ from the card, so going back only takes inserting the original card.
 
 | Part | How it works |
 |---|---|
-| System | Debian 12 armhf, systemd, OpenSSH, DHCP on `eth0` |
+| System | Debian 12 armhf, systemd, OpenSSH, DHCP on `eth0`, NTP via `systemd-timesyncd` |
 | Kernel | 6.12.114 + the board description and 7 patches from `kernel/` |
 | Display | simpledrm on the U-Boot framebuffer, 1280×800, Plymouth splash and console on screen |
 | Touch | FT5822, `edt-ft5x06` driver built into the kernel, multitouch |
@@ -154,8 +154,11 @@ When `TSW_MAC_ADDRESS` is set, every card written from that image uses the same 
 address per panel to avoid network conflicts; an unset or empty value keeps the random-per-card behavior.
 
 Set `TSW_TIMEZONE` to a timezone provided by the image's Debian `tzdata` package; an unknown timezone
-stops the build. The timezone controls local time display, including daylight saving time; NTP continues
-to set the system clock normally. Check the result on the panel with `timedatectl`.
+stops the build. The timezone controls local time display, including daylight saving time.
+`systemd-timesyncd` keeps the system clock synchronized over NTP and retries when the network is
+unavailable. Check it with `timedatectl` and `timedatectl timesync-status`; logs are available via
+`journalctl -u systemd-timesyncd`. When synchronized, the kernel can periodically update the RTC;
+retaining its time without power depends on the panel's RTC backup.
 
 The top side button toggles the backlight by default; set `MAP_POWER_TO_F12=1` at build time to emit
 F12 instead. The remaining buttons emit F13–F16. When backlight wake events are configured to be
