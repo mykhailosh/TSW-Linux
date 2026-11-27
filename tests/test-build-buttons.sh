@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/bin" "$tmp/root/etc/default" "$tmp/root/etc/systemd/system" \
     "$tmp/root/etc/modules-load.d" "$tmp/root/usr/local/bin"
-for folder in kernel sound backlight buttons mic net vdec rootfs; do
+for folder in kernel sound backlight buttons mic net vdec rootfs logo plymouth; do
     ln -s "$repo/$folder" "$tmp/$folder"
 done
 printf '#!/bin/sh\necho 0\n' > "$tmp/bin/id"

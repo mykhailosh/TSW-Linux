@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/bin" "$tmp/root/etc/sudoers.d"
-for folder in kernel sound backlight buttons mic net vdec rootfs; do
+for folder in kernel sound backlight buttons mic net vdec rootfs logo plymouth; do
     ln -s "$repo/$folder" "$tmp/$folder"
 done
 printf '#!/bin/sh\necho 0\n' > "$tmp/bin/id"

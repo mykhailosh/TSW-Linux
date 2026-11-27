@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=TSW-1060
+Description=TSW-1060 boot logo
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/tsw
+ScriptFile=/usr/share/plymouth/themes/tsw/tsw.script

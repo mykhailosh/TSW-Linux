@@ -10,7 +10,7 @@ from the card, so going back only takes inserting the original card.
 |---|---|
 | System | Debian 12 armhf, systemd, OpenSSH, DHCP on `eth0` |
 | Kernel | 6.12.114 + the board description and 7 patches from `kernel/` |
-| Display | simpledrm on the U-Boot framebuffer, 1280×800, console on screen |
+| Display | simpledrm on the U-Boot framebuffer, 1280×800, Plymouth splash and console on screen |
 | Touch | FT5822, `edt-ft5x06` driver built into the kernel, multitouch |
 | Side buttons | `tsw-buttons`: they are keys of the same controller; provides a virtual touchscreen and keyboard |
 | Sound | AIU I2S → ZL38051 → 2× TFA9890 with the Jabil profile, system-wide PulseAudio |
@@ -135,6 +135,7 @@ Options (environment variables):
 | `SSH_PUBLIC_KEY=file` | optional OpenSSH public key installed for the image user (default: none) |
 | `TSW_MAC_ADDRESS=02:12:34:56:78:9a` | fixed nonzero unicast Ethernet MAC (default: random per card on first boot) |
 | `ADDL_PACKAGES="pkg1 pkg2"` | additional Debian package names to install in the image (default: none; optional `:architecture` suffix) |
+| `USE_PLYMOUTH=1` | show the boot logo with Plymouth instead of routine boot messages (default `1`; set `0` for the previous console output) |
 | `SND_VOLUME=60%` | volume at start |
 | `NEW_HOSTNAME=...` | hostname (default `tsw-1060`, the same on every panel) |
 
@@ -155,6 +156,15 @@ swallowed, the first key press only wakes the screen. Existing installations ret
 reinstall; change the first entry in `/etc/default/tsw-buttons` and restart `tsw-buttons.service` to
 change its action.
 
+With `USE_PLYMOUTH=1`, the build converts `logo/logo.bmp` to PNG for the Plymouth theme, so replacing
+the bitmap before building changes both the U-Boot and Plymouth logos. The build installs `python3-pil`
+on the host if needed. Plymouth starts after the root filesystem mounts: a brief transition or early
+errors may still be visible before it starts. It exits when boot reaches multi-user mode, leaving the
+normal console login. Boot logs remain available through `journalctl -b`; press Escape during the
+splash to show detailed output. Plymouth ignores the serial console when choosing its splash mode;
+kernel console output goes to UART rather than the panel display, and both screen and serial logins
+remain enabled. `USE_PLYMOUTH=0` retains the previous kernel command line and boot output.
+
 ## Layout
 
 | Folder | Contents | Install on a running panel |
@@ -166,6 +176,7 @@ change its action.
 | `mic/` | `snd-tsw-audin` driver, `tsw-mic-check` | `make WORK=<build folder>`, then `sh install.sh` |
 | `net/` | `tsw-mac` | `sh install.sh` |
 | `rootfs/` | first-boot SD root filesystem expansion | through a build only |
+| `plymouth/` | Plymouth boot splash theme | through a build only |
 | `camera/` | `tsw-cam-diag.py`: clocks, receiver and sensor registers during a capture | copy, run as root |
 | `vdec/` | `make-meson8-h264-fw.py` (decoder microcode), `tsw-vdec-check` | the build installs the microcode; copy the check, run as root |
 | `logo/` | `logo.bmp` (U-Boot boot logo), `make-logo.py` to make one from a picture | `sh install.sh` (`sh install.sh remove` = Crestron logo) |

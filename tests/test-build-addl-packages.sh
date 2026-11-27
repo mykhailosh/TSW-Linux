@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/bin" "$tmp/root/tmp"
-for folder in kernel sound backlight buttons mic net vdec rootfs; do
+for folder in kernel sound backlight buttons mic net vdec rootfs logo plymouth; do
     ln -s "$repo/$folder" "$tmp/$folder"
 done
 printf '#!/bin/sh\necho 0\n' > "$tmp/bin/id"
@@ -47,6 +47,6 @@ sed -n '/^apt-get install -y --no-install-recommends /p' "$tmp/root/tmp/setup.sh
 [ -s "$tmp/apt-command" ]
 PATH="$tmp/bin:$PATH" bash "$tmp/apt-command"
 printf '%s\n' install -y --no-install-recommends udev pulseaudio pulseaudio-utils \
-    libasound2-plugins curl libstdc++6 > "$tmp/expected"
+    libasound2-plugins plymouth curl libstdc++6 > "$tmp/expected"
 cmp "$tmp/expected" "$tmp/args"
 echo "Additional package tests passed"

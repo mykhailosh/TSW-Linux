@@ -30,6 +30,7 @@
 #   SSH_PUBLIC_KEY=file  optional public key for the image user (default: none)
 #   TSW_MAC_ADDRESS=xx:xx:xx:xx:xx:xx  fixed Ethernet MAC (default: random per card)
 #   ADDL_PACKAGES="pkg1 pkg2"  additional Debian packages for the image (default: none)
+#   USE_PLYMOUTH=1|0  graphical boot splash (default 1)
 #   VDEC_FW_SRC=dir    vendor H.264 microcode headers (m8/ucode/h264) instead of downloading them
 #
 # Details handled here (all verified on a panel):
@@ -86,6 +87,7 @@ MAP_POWER_TO_F12="${MAP_POWER_TO_F12:-0}"
 SSH_PUBLIC_KEY="${SSH_PUBLIC_KEY:-}"
 TSW_MAC_ADDRESS="${TSW_MAC_ADDRESS:-}"
 ADDL_PACKAGES="${ADDL_PACKAGES:-}"
+USE_PLYMOUTH="${USE_PLYMOUTH:-1}"
 DTB_DEFAULT="${DTB_DEFAULT:-dsp}"
 SND_VOLUME="${SND_VOLUME:-60%}"
 CROSS=arm-linux-gnueabihf-
@@ -136,6 +138,15 @@ if [ "$KERNEL_ONLY" != 1 ]; then
   case "$DTB_DEFAULT" in dsp|bypass) ;; *) die "DTB_DEFAULT: dsp or bypass" ;; esac
   case "$SUDO_NOPASSWD" in 0|1) ;; *) die "SUDO_NOPASSWD must be 0 or 1" ;; esac
   case "$MAP_POWER_TO_F12" in 0|1) ;; *) die "MAP_POWER_TO_F12 must be 0 or 1" ;; esac
+  case "$USE_PLYMOUTH" in 0|1) ;; *) die "USE_PLYMOUTH must be 0 or 1" ;; esac
+  if [ "$USE_PLYMOUTH" = 1 ]; then
+    for f in "$HERE/logo/logo.bmp" "$HERE/plymouth/tsw.plymouth" "$HERE/plymouth/tsw.script"; do
+      [ -f "$f" ] || die "missing $f (required for Plymouth)"
+    done
+    CHROOT_PACKAGES="$CHROOT_PACKAGES plymouth"
+    INITARGS="${INITARGS/ console=tty0/}"
+    INITARGS="$INITARGS quiet splash plymouth.ignore-serial-consoles logo.nologo systemd.show_status=false"
+  fi
   [[ "$ADDL_PACKAGES" != *$'\n'* && "$ADDL_PACKAGES" != *$'\r'* ]] ||
     die "ADDL_PACKAGES must be a whitespace-separated list of Debian package names"
   read -r -a ADDL_PACKAGE_LIST <<< "$ADDL_PACKAGES"
@@ -204,6 +215,9 @@ dpkg -s libssl-dev >/dev/null 2>&1 || NEED="$NEED libssl-dev"
 if [ "$KERNEL_ONLY" != 1 ]; then
   need debootstrap debootstrap;  need qemu-arm-static qemu-user-static;  need mke2fs e2fsprogs
   need mcopy mtools
+  if [ "$USE_PLYMOUTH" = 1 ]; then
+    python3 -c 'from PIL import Image' >/dev/null 2>&1 || NEED="$NEED python3-pil"
+  fi
   [ -f "$DEBIAN_KEYRING" ] || NEED="$NEED debian-archive-keyring"
   dpkg -s binfmt-support >/dev/null 2>&1 || NEED="$NEED binfmt-support"
 fi
@@ -446,6 +460,16 @@ apt-get clean
 EOF
 chroot "$ROOT" /bin/sh /tmp/setup.sh
 rm -f "$ROOT/tmp/setup.sh"
+
+# Plymouth starts from the root filesystem; this image does not boot an initramfs.
+if [ "$USE_PLYMOUTH" = 1 ]; then
+  PLYMOUTH_THEME="$ROOT/usr/share/plymouth/themes/tsw"
+  install -d -m 755 "$PLYMOUTH_THEME"
+  install -m 644 "$HERE/plymouth/tsw.plymouth" "$HERE/plymouth/tsw.script" "$PLYMOUTH_THEME/"
+  python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").save(sys.argv[2], "PNG")' \
+    "$HERE/logo/logo.bmp" "$PLYMOUTH_THEME/logo.png" || die "could not convert the Plymouth logo to PNG"
+  chroot "$ROOT" /usr/sbin/plymouth-set-default-theme tsw
+fi
 
 # Optionally allow members of the sudo group to administer the panel without a password.
 if [ "$SUDO_NOPASSWD" = 1 ]; then
