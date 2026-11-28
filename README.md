@@ -8,9 +8,9 @@ from the card, so going back only takes inserting the original card.
 
 | Part | How it works |
 |---|---|
-| System | Debian 12 armhf, systemd, OpenSSH, DHCP on `eth0` |
+| System | Debian 12 armhf, systemd, OpenSSH, DHCP on `eth0`, NTP via `systemd-timesyncd` |
 | Kernel | 6.12.114 + the board description and 7 patches from `kernel/` |
-| Display | simpledrm on the U-Boot framebuffer, 1280×800, console on screen |
+| Display | simpledrm on the U-Boot framebuffer, 1280×800, Plymouth splash and console on screen |
 | Touch | FT5822, `edt-ft5x06` driver built into the kernel, multitouch |
 | Side buttons | `tsw-buttons`: they are keys of the same controller; provides a virtual touchscreen and keyboard |
 | Sound | AIU I2S → ZL38051 → 2× TFA9890 with the Jabil profile, system-wide PulseAudio |
@@ -18,7 +18,7 @@ from the card, so going back only takes inserting the original card.
 | Camera | OV5640 on MIPI CSI-2, `ov5640` and `meson8-csi2` modules, capture to memory in UYVY; **not yet tested on a panel** |
 | Video decoder | hardware H.264 up to 1920×1080, `meson-vdec` module (V4L2 M2M, for `h264_v4l2m2m`), microcode `meson8_h264.bin`; works on the panel (tsw-panel decodes its live video with it) |
 | Backlight | `tsw-backlight`: auto brightness, dim and off when idle |
-| Network | random MAC per card: created on the first boot, kept in `/etc/default/tsw-mac` |
+| Network | random MAC per card by default, or a build-time fixed address; kept in `/etc/default/tsw-mac` |
 | USB | keyboards, mice and other USB devices work when connected (verified) |
 
 The image has no graphical environment. Programs draw directly to `/dev/dri/card0`.
@@ -94,6 +94,16 @@ You need Debian 12 or Ubuntu 22.04+ on x86_64, root, internet and an **original 
 above). The first 80 MiB come from it: the U-Boot copy, its environment and the FAT partition. That image is
 not in this repository. If it is not a Crestron card image, the build stops at the environment check.
 
+### Optional .env file
+
+Copy `.env.example` to `.env` if needed and uncomment the build overrides you want. The script loads
+`.env` from its own directory automatically and logs when it does. Assignments in the file override
+environment variables; leave an option commented to use the environment or the script's default.
+`.env` is ignored by git because it may contain a password. Only use a trusted file: it is executed
+as shell code with root privileges during a `sudo` build. Use absolute paths for files such as SSH keys.
+
+### Run the build script
+
 ```bash
 sudo ./build_tsw_mainline.sh <Crestron card image> tsw-1060.img
 ```
@@ -101,6 +111,14 @@ sudo ./build_tsw_mainline.sh <Crestron card image> tsw-1060.img
 Write the result to a separate microSD of 4 GB or more and keep the original card. The script installs its
 own tools (cross compiler, debootstrap, qemu-user-static, mtools). The work folder is
 `tsw-mainline-build/`; to build again, delete `rootfs` in it.
+
+On the first boot, the image expands the SD card's partition 2 and its ext4 root filesystem to use
+the available card space. It checks that the mounted root is on the SD card before writing; the eMMC,
+FAT partition and U-Boot environment are not resized. MBR limits the partition size to 2 TiB.
+If the kernel cannot refresh the mounted partition, expansion fails safely and retries on the next boot.
+Check the result with `lsblk`, `df -h /` and `systemctl status tsw-expand-root.service`; errors are
+available via `journalctl -u tsw-expand-root.service`. Once complete, the service does not run again,
+so a card cloned to a larger card needs its `/var/lib/tsw-expand-root.done` marker removed before rebooting.
 
 Options (environment variables):
 
@@ -112,10 +130,57 @@ Options (environment variables):
 | `VDEC_FW_SRC=folder` | H.264 microcode headers (`m8/ucode/h264` of the vendor 3.10 kernel) instead of downloading them |
 | `DEBIAN_KEYRING=file` | Debian keys: Ubuntu 22.04 has no bookworm key, use the file from the Debian 12 `debian-archive-keyring` package |
 | `PASSWORD=...` | password of `root` and `tsw` (default `tsw`, change it) |
+| `SUDO_NOPASSWD=1` | allow members of the sudo group to use sudo without a password (default `1`; set `0` to require a password) |
+| `MAP_POWER_TO_F12=1` | emit F12 from the top side button instead of toggling the backlight (default `0`) |
+| `SSH_PUBLIC_KEY=file` | optional OpenSSH public key installed for the image user (default: none) |
+| `TSW_MAC_ADDRESS=02:12:34:56:78:9a` | fixed nonzero unicast Ethernet MAC (default: random per card on first boot) |
+| `ADDL_PACKAGES="pkg1 pkg2"` | additional Debian package names to install in the image (default: none; optional `:architecture` suffix) |
+| `USE_PLYMOUTH=1` | show the boot logo with Plymouth instead of routine boot messages (default `1`; set `0` for the previous console output) |
+| `TSW_TIMEZONE=America/New_York` | IANA timezone for the image (default `Etc/UTC`) |
 | `SND_VOLUME=60%` | volume at start |
 | `NEW_HOSTNAME=...` | hostname (default `tsw-1060`, the same on every panel) |
 
 Log in as `tsw` or `root` over SSH (address from DHCP), on the screen or through UART `ttyAML0` at 115200.
+The login banner shows the IPv4 address of `eth0`; it refreshes when DHCP changes the address if
+the login prompt is still idle.
+Public-key SSH authentication is enabled; a key is installed for `tsw` only when `SSH_PUBLIC_KEY`
+is supplied. Password login is unchanged. The private key stays on the build host. SSH host keys are
+generated separately on each card's first boot.
+By default, members of the `sudo` group, including `tsw`, can run any command as root without a
+password. Set `SUDO_NOPASSWD=0` when building to retain Debian's password requirement. Protect
+access to the panel and its login credentials accordingly.
+
+When `TSW_MAC_ADDRESS` is set, every card written from that image uses the same address. Use a unique
+address per panel to avoid network conflicts; an unset or empty value keeps the random-per-card behavior.
+
+Set `TSW_TIMEZONE` to a timezone provided by the image's Debian `tzdata` package; an unknown timezone
+stops the build. The timezone controls local time display, including daylight saving time.
+`systemd-timesyncd` keeps the system clock synchronized over NTP and retries when the network is
+unavailable. Check it with `timedatectl` and `timedatectl timesync-status`; logs are available via
+`journalctl -u systemd-timesyncd`. When synchronized, the kernel can periodically update the RTC;
+retaining its time without power depends on the panel's RTC backup.
+To reduce SD card writes, the clock timestamp is saved periodically every 24 hours when there is no
+recent NTP synchronization; successful synchronizations also update it. After an offline boot, the
+saved time may therefore be stale until NTP becomes available.
+
+The system journal is stored in RAM to reduce SD card writes. Logs are available through `journalctl`
+until reboot or power loss; they do not persist across boots. Additional logging services may store
+their own logs on the SD card.
+
+The top side button toggles the backlight by default; set `MAP_POWER_TO_F12=1` at build time to emit
+F12 instead. The remaining buttons emit F13–F16. When backlight wake events are configured to be
+swallowed, the first key press only wakes the screen. Existing installations retain their settings on
+reinstall; change the first entry in `/etc/default/tsw-buttons` and restart `tsw-buttons.service` to
+change its action.
+
+With `USE_PLYMOUTH=1`, the build converts `logo/logo.bmp` to PNG for the Plymouth theme, so replacing
+the bitmap before building changes both the U-Boot and Plymouth logos. The build installs `python3-pil`
+on the host if needed. Plymouth starts after the root filesystem mounts: a brief transition or early
+errors may still be visible before it starts. It exits when boot reaches multi-user mode, leaving the
+normal console login. Boot logs remain available through `journalctl -b`; press Escape during the
+splash to show detailed output. Plymouth ignores the serial console when choosing its splash mode;
+kernel console output goes to UART rather than the panel display, and both screen and serial logins
+remain enabled. `USE_PLYMOUTH=0` retains the previous kernel command line and boot output.
 
 ## Layout
 
@@ -127,6 +192,8 @@ Log in as `tsw` or `root` over SSH (address from DHCP), on the screen or through
 | `buttons/` | `tsw-buttons` | `sh install.sh` |
 | `mic/` | `snd-tsw-audin` driver, `tsw-mic-check` | `make WORK=<build folder>`, then `sh install.sh` |
 | `net/` | `tsw-mac` | `sh install.sh` |
+| `rootfs/` | first-boot SD root filesystem expansion | through a build only |
+| `plymouth/` | Plymouth boot splash theme | through a build only |
 | `camera/` | `tsw-cam-diag.py`: clocks, receiver and sensor registers during a capture | copy, run as root |
 | `vdec/` | `make-meson8-h264-fw.py` (decoder microcode), `tsw-vdec-check` | the build installs the microcode; copy the check, run as root |
 | `logo/` | `logo.bmp` (U-Boot boot logo), `make-logo.py` to make one from a picture | `sh install.sh` (`sh install.sh remove` = Crestron logo) |

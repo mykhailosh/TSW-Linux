@@ -1,0 +1,79 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+disk=/dev/mmcblk0
+root=/dev/mmcblk0p2
+sysdisk=/sys/class/block/mmcblk0
+syspart=/sys/class/block/mmcblk0p2
+marker=/var/lib/tsw-expand-root.done
+
+fail() {
+    echo "tsw-expand-root: $*" >&2
+    exit 1
+}
+
+[ "$(cat "$sysdisk/device/type")" = SD ] || fail "$disk is not an SD card"
+[ "$(cat "$syspart/partition")" = 2 ] || fail "$root is not partition 2"
+rootdev=$(findmnt -rn -o MAJ:MIN /) || fail "cannot identify the mounted root filesystem"
+partdev=$(cat "$syspart/dev") || fail "cannot identify $root"
+[ -n "$rootdev" ] && [ "$rootdev" = "$partdev" ] || fail "$root is not the mounted root filesystem"
+[ "$(findmnt -rn -o FSTYPE /)" = ext4 ] || fail "root filesystem is not ext4"
+[ "$(cat "$sysdisk/queue/logical_block_size")" = 512 ] || fail "unsupported sector size"
+[ "$(blkid -p -s PTTYPE -o value "$disk")" = dos ] || fail "expected an MBR partition table"
+
+layout=$(partx -g -o NR,START,SECTORS "$disk") || fail "cannot read partition table"
+root_start=
+root_size=
+while read -r number start size; do
+    case "$number:$start:$size" in
+        *[!0-9:]*|::*|*::|*:) fail "invalid partition table output" ;;
+    esac
+    if [ "$number" = 2 ]; then
+        root_start=$start
+        root_size=$size
+    elif [ $((start + size)) -gt 163840 ]; then
+        fail "partition $number overlaps or follows the root partition"
+    fi
+done <<EOF
+$layout
+EOF
+[ "$root_start" = 163840 ] || fail "unexpected root partition start: $root_start"
+[ "$(cat "$syspart/start")" = "$root_start" ] || fail "kernel root partition start differs from disk"
+
+disk_size=$(cat "$sysdisk/size")
+target=$((disk_size - root_start))
+[ "$target" -gt 0 ] || fail "disk is too small"
+# MBR sector addresses are limited to 32 bits.
+max_size=$((4294967296 - root_start))
+[ "$target" -le "$max_size" ] || target=$max_size
+[ "$root_size" -le "$target" ] || fail "root partition extends past the disk"
+
+if [ "$root_size" -lt "$target" ]; then
+    echo "tsw-expand-root: extending $root to $target sectors"
+    printf ',%s\n' "$target" | sfdisk --no-reread -N 2 "$disk" ||
+        fail "partition update failed"
+fi
+
+on_disk=$(partx -g -n 2 -o START,SECTORS "$disk") || fail "cannot reread partition table"
+set -- $on_disk
+[ "$#" -eq 2 ] && [ "$1" = "$root_start" ] && [ "$2" = "$target" ] ||
+    fail "partition table does not have the expected start and size"
+
+if [ "$(cat "$syspart/size")" != "$target" ]; then
+    partx --update --nr 2 "$disk" || fail "kernel partition update failed; retry after reboot"
+fi
+[ "$(cat "$syspart/size")" = "$target" ] || fail "kernel partition size is stale; retry after reboot"
+
+resize2fs "$root" || fail "filesystem resize failed"
+info=$(dumpe2fs -h "$root") || fail "cannot inspect filesystem size"
+blocks=$(printf '%s\n' "$info" | awk '$1 == "Block" && $2 == "count:" {print $3}')
+block_size=$(printf '%s\n' "$info" | awk '$1 == "Block" && $2 == "size:" {print $3}')
+case "$blocks:$block_size" in
+    *[!0-9:]*|:*|*:) fail "invalid filesystem size" ;;
+esac
+[ "$block_size" -gt 0 ] || fail "invalid filesystem block size"
+[ "$blocks" -eq $((target * 512 / block_size)) ] || fail "filesystem did not reach partition size"
+touch "$marker"
+echo "tsw-expand-root: expansion complete"

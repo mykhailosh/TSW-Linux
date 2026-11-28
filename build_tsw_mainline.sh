@@ -7,7 +7,7 @@
 # What it does (everything from scratch):
 #   1. kernel: v6.12.114 sources + TSW-1060 board description + sound patch (hrtimer for the FIFO),
 #      configuration kernel/config-tsw1060 -> uImage, DTBs (DSP and bypass), modules;
-#   2. Debian 12 root filesystem (systemd, OpenSSH, DHCP on eth0, ntpdate);
+#   2. Debian 12 root filesystem (systemd, OpenSSH, DHCP on eth0, systemd-timesyncd);
 #   3. sound: system-wide PulseAudio (the device never suspends, so the I2S clock never stops),
 #      JTAG off on the I2S lines, TFA9890 amplifiers in DSP mode with the Jabil profile;
 #      backlight (tsw-backlight), side buttons (tsw-buttons), microphone (snd-tsw-audin module),
@@ -25,13 +25,20 @@
 #   DEBIAN_KEYRING=file  Debian keys for debootstrap (Ubuntu 22.04 has no bookworm key: use
 #                      debian-archive-keyring.gpg from the Debian 12 package)
 #   PASSWORD=...       password of root and tsw (default tsw)
+#   SUDO_NOPASSWD=1|0  allow sudo group passwordless sudo (default 1)
+#   MAP_POWER_TO_F12=1|0  map the top side button to F12 (default 0)
+#   SSH_PUBLIC_KEY=file  optional public key for the image user (default: none)
+#   TSW_MAC_ADDRESS=xx:xx:xx:xx:xx:xx  fixed Ethernet MAC (default: random per card)
+#   ADDL_PACKAGES="pkg1 pkg2"  additional Debian packages for the image (default: none)
+#   USE_PLYMOUTH=1|0  graphical boot splash (default 1)
+#   TSW_TIMEZONE=zone  IANA timezone for the image (default: Etc/UTC)
 #   VDEC_FW_SRC=dir    vendor H.264 microcode headers (m8/ucode/h264) instead of downloading them
 #
 # Details handled here (all verified on a panel):
 #   * Boot: Crestron U-Boot rewrites bootcmd itself -> ";run boot_mainline" at the end of preboot.
 #   * Memory: the DTB has linux,usable-memory-range (the first 2 MiB are firmware).
 #   * Display: simpledrm on the U-Boot buffer @0x07900000 (+ clk_ignore_unused pd_ignore_unused).
-#   * Network: RMII; random MAC, one per card (tsw-mac, /etc/default/tsw-mac);
+#   * Network: RMII; random MAC per card or fixed at build time (tsw-mac, /etc/default/tsw-mac);
 #     the interface name is fixed by net.ifnames=0 -> eth0.
 #   * Sound: the bootloader leaves JTAG on GPIOAO_8..11 (the I2S lines) -> tsw-jtag-off service;
 #     the AIU FIFO interrupt on Meson8 does not follow periods -> hrtimer patch in the kernel;
@@ -52,6 +59,10 @@ set -euo pipefail
 SRC_IMG="${1:-}"
 OUT_IMG="${2:-tsw-1060-mainline.img}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -e "$HERE/.env" ]; then
+  . "$HERE/.env"
+  echo "==> Loaded build settings from $HERE/.env"
+fi
 KIN="$HERE/kernel"                  # dts, patches, kernel configuration
 SND="$HERE/sound"                   # sound
 BKL="$HERE/backlight"               # backlight
@@ -72,6 +83,13 @@ DEBIAN_KEYRING="${DEBIAN_KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg
 NEW_HOSTNAME="${NEW_HOSTNAME:-tsw-1060}"
 USER_NAME="${USER_NAME:-tsw}"
 PASSWORD="${PASSWORD:-tsw}"
+SUDO_NOPASSWD="${SUDO_NOPASSWD:-1}"
+MAP_POWER_TO_F12="${MAP_POWER_TO_F12:-0}"
+SSH_PUBLIC_KEY="${SSH_PUBLIC_KEY:-}"
+TSW_MAC_ADDRESS="${TSW_MAC_ADDRESS:-}"
+ADDL_PACKAGES="${ADDL_PACKAGES:-}"
+USE_PLYMOUTH="${USE_PLYMOUTH:-1}"
+TSW_TIMEZONE="${TSW_TIMEZONE:-Etc/UTC}"
 DTB_DEFAULT="${DTB_DEFAULT:-dsp}"
 SND_VOLUME="${SND_VOLUME:-60%}"
 CROSS=arm-linux-gnueabihf-
@@ -86,14 +104,20 @@ KADDR=0x12000000; DADDR=0x11800000
 INITARGS="root=/dev/mmcblk0p2 rootwait rw rootfstype=ext4 console=tty0 console=ttyAML0,115200n8 earlycon clk_ignore_unused pd_ignore_unused fbcon=nodefer net.ifnames=0"
 BOOT_MAINLINE="mmcinfo;fatload mmc 0 $KADDR UIMAGE.TSW;fatload mmc 0 $DADDR TSW1060.DTB;bootm $KADDR - $DADDR"
 
-PACKAGES="systemd,systemd-sysv,dbus,ifupdown,isc-dhcp-client,\
-openssh-server,sudo,iproute2,iputils-ping,procps,psmisc,nano,vim,less,kmod,netbase,ca-certificates,wget,\
-libubootenv-tool,ntpsec-ntpdate,i2c-tools,gpiod,evtest,e2fsprogs,dosfstools,python3,alsa-utils,flac,usbutils,v4l-utils"
+PACKAGES="systemd,systemd-sysv,systemd-timesyncd,dbus,ifupdown,isc-dhcp-client,\
+openssh-server,sudo,iproute2,iputils-ping,procps,psmisc,nano,vim,less,kmod,netbase,ca-certificates,wget,tzdata,\
+libubootenv-tool,i2c-tools,gpiod,evtest,e2fsprogs,fdisk,dosfstools,python3,alsa-utils,flac,usbutils,v4l-utils"
 CHROOT_PACKAGES="udev pulseaudio pulseaudio-utils libasound2-plugins"
 
 log()  { echo -e "\n\033[1;32m==> $*\033[0m"; }
 warn() { echo -e "\033[1;33m  warning: $*\033[0m"; }
 die()  { echo -e "\n\033[1;31mERROR: $*\033[0m" >&2; exit 1; }
+
+validate_tsw_mac() {
+  [[ "$1" =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]] &&
+    (( (16#${1:0:2} & 1) == 0 )) &&
+    [[ "${1,,}" != 00:00:00:00:00:00 ]]
+}
 
 [ "$(id -u)" = 0 ] || die "root is required (sudo)"
 for f in "$KIN/meson8m2-crestron-tsw1060.dts" "$KIN/meson8m2-crestron-tsw1060-tfadsp.dts" "$KIN/config-tsw1060"; do
@@ -106,13 +130,44 @@ if [ "$KERNEL_ONLY" != 1 ]; then
   [ -f "$SRC_IMG" ] || die "original image not found: $SRC_IMG"
   [ "$(realpath "$SRC_IMG")" != "$(realpath -m "$OUT_IMG")" ] || die "the output file is the same as the input"
   [ ! -e "$OUT_IMG" ] || die "$OUT_IMG already exists: delete it or choose another name"
+  [ ! -e "$WORK/rootfs" ] || die "$WORK/rootfs already exists: delete it or set WORK=another_folder"
   for f in "$SND"/{tsw-tfa,tsw-tfa-jabil.json,tsw-jtag-off,tsw-sound,tsw-jtag-off.service,tsw-sound.service,tsw-sound.default,system.pa,tsw.conf,client.conf,asound.conf} \
            "$BKL"/{tsw-backlight,tsw-backlight.default,tsw-backlight.service} \
            "$BTN"/{tsw-buttons,tsw-buttons.default,tsw-buttons.service} "$MIC/tsw-mic-check" "$VDEC/tsw-vdec-check" \
-           "$NET"/{tsw-mac,tsw-mac.service}; do
+           "$NET"/{tsw-mac,tsw-mac.service} "$HERE"/rootfs/{tsw-expand-root,tsw-expand-root.service}; do
     [ -f "$f" ] || die "missing $f (the kit folders next to this script)"
   done
   case "$DTB_DEFAULT" in dsp|bypass) ;; *) die "DTB_DEFAULT: dsp or bypass" ;; esac
+  case "$SUDO_NOPASSWD" in 0|1) ;; *) die "SUDO_NOPASSWD must be 0 or 1" ;; esac
+  case "$MAP_POWER_TO_F12" in 0|1) ;; *) die "MAP_POWER_TO_F12 must be 0 or 1" ;; esac
+  case "$USE_PLYMOUTH" in 0|1) ;; *) die "USE_PLYMOUTH must be 0 or 1" ;; esac
+  [[ "$TSW_TIMEZONE" =~ ^[A-Za-z0-9_+.-]+(/[A-Za-z0-9_+.-]+)*$ &&
+     "/$TSW_TIMEZONE/" != *"/../"* && "/$TSW_TIMEZONE/" != *"/./"* ]] ||
+    die "TSW_TIMEZONE must be a timezone name such as America/New_York"
+  if [ "$USE_PLYMOUTH" = 1 ]; then
+    for f in "$HERE/logo/logo.bmp" "$HERE/plymouth/tsw.plymouth" "$HERE/plymouth/tsw.script"; do
+      [ -f "$f" ] || die "missing $f (required for Plymouth)"
+    done
+    CHROOT_PACKAGES="$CHROOT_PACKAGES plymouth"
+    INITARGS="${INITARGS/ console=tty0/}"
+    INITARGS="$INITARGS quiet splash plymouth.ignore-serial-consoles logo.nologo systemd.show_status=false"
+  fi
+  [[ "$ADDL_PACKAGES" != *$'\n'* && "$ADDL_PACKAGES" != *$'\r'* ]] ||
+    die "ADDL_PACKAGES must be a whitespace-separated list of Debian package names"
+  read -r -a ADDL_PACKAGE_LIST <<< "$ADDL_PACKAGES"
+  for package in "${ADDL_PACKAGE_LIST[@]}"; do
+    [[ "$package" =~ ^[a-z0-9][a-z0-9+.-]*(:[a-z0-9][a-z0-9-]*)?$ ]] ||
+      die "invalid package name in ADDL_PACKAGES: $package"
+  done
+  if [ -n "$TSW_MAC_ADDRESS" ]; then
+    validate_tsw_mac "$TSW_MAC_ADDRESS" || die "TSW_MAC_ADDRESS must be a nonzero unicast MAC in xx:xx:xx:xx:xx:xx format"
+  fi
+  if [ -n "$SSH_PUBLIC_KEY" ]; then
+    [ -r "$SSH_PUBLIC_KEY" ] || die "cannot read SSH public key: $SSH_PUBLIC_KEY"
+    command -v ssh-keygen >/dev/null || die "ssh-keygen is required to validate the SSH public key"
+    awk 'NF { n++; if ($1 !~ /^(ssh-|ecdsa-|sk-)/) exit 1 } END { if (n != 1) exit 1 }' "$SSH_PUBLIC_KEY" &&
+      ssh-keygen -lf "$SSH_PUBLIC_KEY" >/dev/null 2>&1 || die "SSH_PUBLIC_KEY must contain one valid OpenSSH public key"
+  fi
 fi
 
 # --- 0. U-Boot environment: read/write directly in the image (CRC32 + name=value\0...) ----
@@ -165,6 +220,9 @@ dpkg -s libssl-dev >/dev/null 2>&1 || NEED="$NEED libssl-dev"
 if [ "$KERNEL_ONLY" != 1 ]; then
   need debootstrap debootstrap;  need qemu-arm-static qemu-user-static;  need mke2fs e2fsprogs
   need mcopy mtools
+  if [ "$USE_PLYMOUTH" = 1 ]; then
+    python3 -c 'from PIL import Image' >/dev/null 2>&1 || NEED="$NEED python3-pil"
+  fi
   [ -f "$DEBIAN_KEYRING" ] || NEED="$NEED debian-archive-keyring"
   dpkg -s binfmt-support >/dev/null 2>&1 || NEED="$NEED binfmt-support"
 fi
@@ -283,6 +341,24 @@ tmpfs           /tmp       tmpfs  defaults,nosuid,nodev               0 0
 EOF
 mkdir -p "$ROOT/boot/fat"
 
+# Reduce periodic clock timestamp writes between NTP synchronizations.
+install -d -m 755 "$ROOT/etc/systemd/timesyncd.conf.d"
+cat > "$ROOT/etc/systemd/timesyncd.conf.d/tsw-save-interval.conf" <<'EOF'
+[Time]
+SaveIntervalSec=24h
+EOF
+
+# Keep journal logs in RAM to reduce SD card writes.
+install -d -m 755 "$ROOT/etc/systemd/journald.conf.d"
+cat > "$ROOT/etc/systemd/journald.conf.d/tsw-volatile.conf" <<'EOF'
+[Journal]
+Storage=volatile
+EOF
+
+# Expand only the SD card's root partition and filesystem on first boot.
+install -m 755 "$HERE/rootfs/tsw-expand-root" "$ROOT/usr/local/sbin/tsw-expand-root"
+install -m 644 "$HERE/rootfs/tsw-expand-root.service" "$ROOT/etc/systemd/system/"
+
 # Network: RMII + SMSC LAN8720, the MAC is set by the tsw-mac service (net/). net.ifnames=0 on the kernel command line ->
 # the interface is always eth0 (otherwise udev calls it end0).
 cat > "$ROOT/etc/network/interfaces" <<'EOF'
@@ -293,6 +369,21 @@ iface lo inet loopback
 auto eth0
 iface eth0 inet dhcp
     # hwaddress ether xx:xx:xx:xx:xx:xx
+EOF
+
+# Show the current Ethernet address at the login prompt and refresh it after DHCP changes.
+install -d -m 755 "$ROOT/etc/issue.d" "$ROOT/etc/dhcp/dhclient-exit-hooks.d"
+install -m 644 /dev/stdin "$ROOT/etc/issue.d/tsw-ip.issue" <<'EOF'
+IP address (eth0): \4{eth0}
+
+EOF
+install -m 755 /dev/stdin "$ROOT/etc/dhcp/dhclient-exit-hooks.d/tsw-issue" <<'EOF'
+#!/bin/sh
+case "${interface:-}:${reason:-}" in
+    eth0:BOUND|eth0:RENEW|eth0:REBIND|eth0:REBOOT|eth0:EXPIRE|eth0:FAIL|eth0:RELEASE|eth0:STOP|eth0:TIMEOUT)
+        /sbin/agetty --reload
+        ;;
+esac
 EOF
 
 # U-Boot environment on the microSD (mmcblk0 = card, mmcblk1 = eMMC)
@@ -313,30 +404,21 @@ ExecStart=/usr/bin/ssh-keygen -A
 WantedBy=multi-user.target
 EOF
 
-# Boot finished: reset the U-Boot counters (otherwise U-Boot falls back to golden), then set the time by NTP.
-# The counters go first: they must not depend on the network. ntpdate retries until the network is up.
+# Boot finished: reset the U-Boot counters (otherwise U-Boot falls back to golden).
 cat > "$ROOT/usr/local/sbin/tsw-bootok" <<'EOF'
 #!/bin/sh
-# TSW-1060: boot finished: reset the U-Boot boot counters, then set the time.
+# TSW-1060: boot finished: reset the U-Boot boot counters.
 for v in boot_retry golden_boot_retry; do
     cur=$(fw_printenv -n "$v" 2>/dev/null || echo "?")
     [ "$cur" = "0" ] || fw_setenv "$v" 0
 done
 echo "tsw-bootok: boot complete, boot_retry reset"
-i=0
-until ntpdate -b -t 3 pool.ntp.org >/dev/null 2>&1; do
-    i=$((i+1))
-    [ $i -ge 30 ] && { echo "tsw-bootok: no time from NTP"; exit 0; }
-    sleep 10
-done
-echo "tsw-bootok: time set"
 EOF
 chmod 755 "$ROOT/usr/local/sbin/tsw-bootok"
 cat > "$ROOT/etc/systemd/system/tsw-bootok.service" <<'EOF'
 [Unit]
-Description=TSW-1060: reset boot_retry, set the time
+Description=TSW-1060: reset boot_retry
 After=multi-user.target
-Wants=network-online.target
 
 [Service]
 Type=oneshot
@@ -361,12 +443,19 @@ install -m 644 "$BKL/tsw-backlight.service" "$ROOT/etc/systemd/system/"
 # Side buttons: see buttons/
 install -m 755 "$BTN/tsw-buttons" "$ROOT/usr/local/bin/tsw-buttons"
 install -m 644 "$BTN/tsw-buttons.default" "$ROOT/etc/default/tsw-buttons"
+if [ "$MAP_POWER_TO_F12" = 1 ]; then
+  grep -q '^KEYS=POWER ' "$ROOT/etc/default/tsw-buttons" || die "unexpected side button mapping"
+  sed -i 's/^KEYS=POWER /KEYS=F12 /' "$ROOT/etc/default/tsw-buttons"
+fi
 install -m 644 "$BTN/tsw-buttons.service" "$ROOT/etc/systemd/system/"
 echo uinput > "$ROOT/etc/modules-load.d/tsw-buttons.conf"
 
-# MAC: random, created on the first boot (not in the image: every card gets its own)
+# MAC: a supplied address, or a random address created on the first boot.
 install -m 755 "$NET/tsw-mac" "$ROOT/usr/local/sbin/tsw-mac"
 install -m 644 "$NET/tsw-mac.service" "$ROOT/etc/systemd/system/"
+if [ -n "$TSW_MAC_ADDRESS" ]; then
+  printf 'MAC=%s\n' "$TSW_MAC_ADDRESS" > "$ROOT/etc/default/tsw-mac"
+fi
 
 # Microphone: see mic/ (no PulseAudio source yet: the ZL38051 gain is not tuned)
 echo snd-tsw-audin > "$ROOT/etc/modules-load.d/tsw-mic.conf"
@@ -381,7 +470,7 @@ cat > "$ROOT/tmp/setup.sh" <<EOF
 set -e
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 apt-get update
-apt-get install -y --no-install-recommends $CHROOT_PACKAGES
+apt-get install -y --no-install-recommends $CHROOT_PACKAGES ${ADDL_PACKAGE_LIST[*]}
 getent group input >/dev/null || groupadd -r input
 id -u $USER_NAME >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo,video,input,audio,dialout,pulse-access $USER_NAME
 usermod -aG audio,pulse-access root
@@ -389,13 +478,51 @@ echo "root:$PASSWORD" | chpasswd
 echo "$USER_NAME:$PASSWORD" | chpasswd
 systemctl set-default multi-user.target
 systemctl --global disable pulseaudio.service pulseaudio.socket 2>/dev/null || true
-systemctl enable serial-getty@ttyAML0.service tsw-firstboot.service tsw-bootok.service tsw-mac.service
+systemctl enable systemd-timesyncd.service serial-getty@ttyAML0.service tsw-firstboot.service tsw-bootok.service tsw-mac.service tsw-expand-root.service
 systemctl enable tsw-jtag-off.service tsw-sound.service tsw-backlight.service tsw-buttons.service
 rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
 apt-get clean
 EOF
 chroot "$ROOT" /bin/sh /tmp/setup.sh
 rm -f "$ROOT/tmp/setup.sh"
+
+# Set the timezone after package installation so tzdata cannot overwrite it.
+ZONE_DIR="$(realpath -e "$ROOT/usr/share/zoneinfo")" || die "tzdata zoneinfo directory is missing"
+ZONE_FILE="$(realpath -e "$ZONE_DIR/$TSW_TIMEZONE")" || die "unknown TSW_TIMEZONE: $TSW_TIMEZONE"
+case "$ZONE_FILE" in "$ZONE_DIR"/*) ;; *) die "TSW_TIMEZONE resolves outside the zoneinfo directory" ;; esac
+[ -f "$ZONE_FILE" ] && [ "$(head -c 4 "$ZONE_FILE")" = TZif ] || die "invalid TSW_TIMEZONE: $TSW_TIMEZONE"
+ln -sfn "/usr/share/zoneinfo/$TSW_TIMEZONE" "$ROOT/etc/localtime"
+printf '%s\n' "$TSW_TIMEZONE" > "$ROOT/etc/timezone"
+
+# Plymouth starts from the root filesystem; this image does not boot an initramfs.
+if [ "$USE_PLYMOUTH" = 1 ]; then
+  PLYMOUTH_THEME="$ROOT/usr/share/plymouth/themes/tsw"
+  install -d -m 755 "$PLYMOUTH_THEME"
+  install -m 644 "$HERE/plymouth/tsw.plymouth" "$HERE/plymouth/tsw.script" "$PLYMOUTH_THEME/"
+  python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").save(sys.argv[2], "PNG")' \
+    "$HERE/logo/logo.bmp" "$PLYMOUTH_THEME/logo.png" || die "could not convert the Plymouth logo to PNG"
+  chroot "$ROOT" /usr/sbin/plymouth-set-default-theme tsw
+fi
+
+# Optionally allow members of the sudo group to administer the panel without a password.
+if [ "$SUDO_NOPASSWD" = 1 ]; then
+  install -m 440 /dev/stdin "$ROOT/etc/sudoers.d/90-tsw-sudo" <<'EOF'
+%sudo ALL=(ALL:ALL) NOPASSWD: ALL
+EOF
+  chroot "$ROOT" /usr/sbin/visudo -c
+fi
+
+# Public-key SSH login for the image user. Host keys are still generated on first boot.
+install -d -m 755 "$ROOT/etc/ssh/sshd_config.d"
+printf 'PubkeyAuthentication yes\n' > "$ROOT/etc/ssh/sshd_config.d/00-tsw-pubkey.conf"
+if [ -n "$SSH_PUBLIC_KEY" ]; then
+  USER_UID="$(chroot "$ROOT" id -u "$USER_NAME")"
+  USER_GID="$(chroot "$ROOT" id -g "$USER_NAME")"
+  USER_HOME="$(chroot "$ROOT" getent passwd "$USER_NAME" | cut -d: -f6)"
+  [ -n "$USER_HOME" ] && [[ "$USER_HOME" = /* ]] || die "cannot determine image user home for $USER_NAME"
+  install -d -m 700 -o "$USER_UID" -g "$USER_GID" "$ROOT$USER_HOME/.ssh"
+  install -m 600 -o "$USER_UID" -g "$USER_GID" "$SSH_PUBLIC_KEY" "$ROOT$USER_HOME/.ssh/authorized_keys"
+fi
 
 # Sound settings: after installing pulseaudio (the package ships its own versions)
 [ -f "$ROOT/etc/pulse/system.pa.orig" ] || cp "$ROOT/etc/pulse/system.pa" "$ROOT/etc/pulse/system.pa.orig"

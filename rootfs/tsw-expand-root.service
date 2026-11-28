@@ -1,0 +1,12 @@
+[Unit]
+Description=TSW-1060: expand SD card root filesystem
+ConditionPathExists=!/var/lib/tsw-expand-root.done
+After=local-fs.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tsw-expand-root
+
+[Install]
+WantedBy=multi-user.target
