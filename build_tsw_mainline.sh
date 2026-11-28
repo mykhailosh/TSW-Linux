@@ -341,6 +341,13 @@ tmpfs           /tmp       tmpfs  defaults,nosuid,nodev               0 0
 EOF
 mkdir -p "$ROOT/boot/fat"
 
+# Keep journal logs in RAM to reduce SD card writes.
+install -d -m 755 "$ROOT/etc/systemd/journald.conf.d"
+cat > "$ROOT/etc/systemd/journald.conf.d/tsw-volatile.conf" <<'EOF'
+[Journal]
+Storage=volatile
+EOF
+
 # Expand only the SD card's root partition and filesystem on first boot.
 install -m 755 "$HERE/rootfs/tsw-expand-root" "$ROOT/usr/local/sbin/tsw-expand-root"
 install -m 644 "$HERE/rootfs/tsw-expand-root.service" "$ROOT/etc/systemd/system/"

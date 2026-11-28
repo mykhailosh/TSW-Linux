@@ -160,6 +160,10 @@ unavailable. Check it with `timedatectl` and `timedatectl timesync-status`; logs
 `journalctl -u systemd-timesyncd`. When synchronized, the kernel can periodically update the RTC;
 retaining its time without power depends on the panel's RTC backup.
 
+The system journal is stored in RAM to reduce SD card writes. Logs are available through `journalctl`
+until reboot or power loss; they do not persist across boots. Additional logging services may store
+their own logs on the SD card.
+
 The top side button toggles the backlight by default; set `MAP_POWER_TO_F12=1` at build time to emit
 F12 instead. The remaining buttons emit F13–F16. When backlight wake events are configured to be
 swallowed, the first key press only wakes the screen. Existing installations retain their settings on
