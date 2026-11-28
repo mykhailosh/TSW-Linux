@@ -21,6 +21,12 @@ packages=",${output#*PACKAGES=},"
 [[ "$packages" == *",systemd-timesyncd,"* && "$packages" != *",ntpsec-ntpdate,"* ]]
 grep -Eq '^systemctl enable .*systemd-timesyncd\.service( |$)' "$tmp/root/tmp/setup.sh"
 
+sed -n '/^# Reduce periodic clock timestamp writes/,/^# Keep journal logs in RAM/{ /^# Keep journal logs in RAM/d; p; }' \
+    "$repo/build_tsw_mainline.sh" > "$tmp/install-timesync"
+ROOT="$tmp/root" bash -e "$tmp/install-timesync"
+printf '[Time]\nSaveIntervalSec=24h\n' > "$tmp/expected-timesync"
+cmp "$tmp/expected-timesync" "$tmp/root/etc/systemd/timesyncd.conf.d/tsw-save-interval.conf"
+
 sed -n '/^# Boot finished: reset the U-Boot counters/,/^# Sound:/{ /^# Sound:/d; p; }' \
     "$repo/build_tsw_mainline.sh" > "$tmp/install"
 ROOT="$tmp/root" bash -e "$tmp/install"

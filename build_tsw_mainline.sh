@@ -341,6 +341,13 @@ tmpfs           /tmp       tmpfs  defaults,nosuid,nodev               0 0
 EOF
 mkdir -p "$ROOT/boot/fat"
 
+# Reduce periodic clock timestamp writes between NTP synchronizations.
+install -d -m 755 "$ROOT/etc/systemd/timesyncd.conf.d"
+cat > "$ROOT/etc/systemd/timesyncd.conf.d/tsw-save-interval.conf" <<'EOF'
+[Time]
+SaveIntervalSec=24h
+EOF
+
 # Keep journal logs in RAM to reduce SD card writes.
 install -d -m 755 "$ROOT/etc/systemd/journald.conf.d"
 cat > "$ROOT/etc/systemd/journald.conf.d/tsw-volatile.conf" <<'EOF'

@@ -159,6 +159,9 @@ stops the build. The timezone controls local time display, including daylight sa
 unavailable. Check it with `timedatectl` and `timedatectl timesync-status`; logs are available via
 `journalctl -u systemd-timesyncd`. When synchronized, the kernel can periodically update the RTC;
 retaining its time without power depends on the panel's RTC backup.
+To reduce SD card writes, the clock timestamp is saved periodically every 24 hours when there is no
+recent NTP synchronization; successful synchronizations also update it. After an offline boot, the
+saved time may therefore be stale until NTP becomes available.
 
 The system journal is stored in RAM to reduce SD card writes. Logs are available through `journalctl`
 until reboot or power loss; they do not persist across boots. Additional logging services may store
