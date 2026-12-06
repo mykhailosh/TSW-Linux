@@ -1,9 +1,10 @@
 #!/bin/sh
-# TSW-1060 boot logo. Run as root from this folder:
-#   sh install.sh          copy logo.bmp to the card's FAT partition, U-Boot shows it from the next boot
+# TSW boot logo. Run as root from this folder:
+#   sh install.sh          copy logo.bmp (TSW-1060) to the card's FAT partition, U-Boot shows it from the next boot
+#   sh install.sh tsw760   copy logo-tsw760.bmp (TSW-760) instead
 #   sh install.sh remove   back to the Crestron logo
 # Only the microSD changes (FAT file + U-Boot environment); the eMMC logo partition stays as it is.
-# Without logo.bmp on the card U-Boot shows the Crestron logo, so a bad file cannot stop the boot.
+# Without LOGO.BMP on the card U-Boot shows the Crestron logo, so a bad file cannot stop the boot.
 set -e
 cd "$(dirname "$0")"
 
@@ -30,15 +31,22 @@ if ! mountpoint -q "$FAT"; then
     mounted=1
 fi
 
-if [ "${1:-}" = remove ]; then
+MODE=${1:-}
+case "$MODE" in
+    tsw760) LOGO=logo-tsw760.bmp ;;
+    ""|remove) LOGO=logo.bmp ;;
+    *) die "usage: sh install.sh [tsw760|remove]" ;;
+esac
+
+if [ "$MODE" = remove ]; then
     fw_setenv prepare "$ORIG"
     rm -f "$FAT/LOGO.BMP"
     echo "tsw-logo: Crestron logo restored"
 else
-    [ -f logo.bmp ] || die "no logo.bmp here (make-logo.py makes one)"
-    cp logo.bmp "$FAT/LOGO.BMP"
+    [ -f "$LOGO" ] || die "no $LOGO here (make-logo.py makes one)"
+    cp "$LOGO" "$FAT/LOGO.BMP"
     fw_setenv prepare "$HEAD$LOAD${ORIG#"$HEAD"} fi;"
-    echo "tsw-logo: logo.bmp installed, shown from the next boot"
+    echo "tsw-logo: $LOGO installed, shown from the next boot"
 fi
 sync
 [ -z "$mounted" ] || umount "$FAT"

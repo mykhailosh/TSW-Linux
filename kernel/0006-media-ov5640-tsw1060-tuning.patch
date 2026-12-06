@@ -1,7 +1,8 @@
-Subject: media: ov5640: add the TSW-1060 camera module tuning
+Subject: media: ov5640: add the TSW-1060/TSW-760 camera module tuning
 
 Vendor AWB, color matrix and lens correction values; without them the picture
-has a magenta cast. From tsx-mainline/linux, matched on crestron,tsw-1060 here.
+has a magenta cast. From tsx-mainline/linux, matched on crestron,tsw-1060 and
+crestron,tsw-760 here.
 
 diff --git a/drivers/media/i2c/ov5640.c b/drivers/media/i2c/ov5640.c
 index 8566bc2..3fba6ae 100644
@@ -38,7 +39,7 @@ index 8566bc2..3fba6ae 100644
  	bool pending_mode_change;
  	bool streaming;
  };
-@@ -621,6 +631,64 @@ static const struct reg_value ov5640_init_setting[] = {
+@@ -621,6 +631,69 @@ static const struct reg_value ov5640_init_setting[] = {
  	{0x3a1f, 0x14, 0, 0}, {0x3008, 0x02, 0, 0}, {0x3c00, 0x04, 0, 300},
  };
  
@@ -95,6 +96,11 @@ index 8566bc2..3fba6ae 100644
 +static const struct ov5640_module_tuning ov5640_module_tunings[] = {
 +	{
 +		.machine = "crestron,tsw-1060",
++		.regs = ov5640_tuning_crestron_tsw1060,
++		.num_regs = ARRAY_SIZE(ov5640_tuning_crestron_tsw1060),
++	},
++	{
++		.machine = "crestron,tsw-760",
 +		.regs = ov5640_tuning_crestron_tsw1060,
 +		.num_regs = ARRAY_SIZE(ov5640_tuning_crestron_tsw1060),
 +	},

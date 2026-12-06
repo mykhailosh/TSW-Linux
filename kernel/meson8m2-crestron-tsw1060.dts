@@ -198,6 +198,11 @@
 &cpu_opp_table {
 	/delete-node/ opp-1800000000;
 	/delete-node/ opp-1992000000;
+	/delete-node/ opp-1608000000;
+	opp-1536000000 {
+		opp-hz = /bits/ 64 <1536000000>;
+		opp-microvolt = <1100000>;
+	};
 };
 
 &ethmac {

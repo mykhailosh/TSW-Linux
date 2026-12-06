@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HAven Manager</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="bg"></div>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">H</div>
+        <div>
+          <div class="brand-name">HAven Manager</div>
+          <div class="brand-sub">Crestron panel fleet</div>
+        </div>
+      </div>
+
+      <div class="sidebar-head">
+        <div>
+          <div class="section-title">Devices</div>
+          <div class="section-sub" id="device-count">0 devices</div>
+        </div>
+        <button class="btn btn-primary btn-small" id="btn-add">+ Add</button>
+      </div>
+
+      <div class="device-list" id="device-list"></div>
+
+      <div class="sidebar-foot">
+        <button class="btn btn-ghost" id="btn-refresh-all">Refresh health</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <div class="eyebrow">Dashboard</div>
+          <h1 id="page-title">Devices</h1>
+          <div class="topbar-sub" id="page-sub">Manage HAven configs across panels.</div>
+        </div>
+        <div class="topbar-actions">
+          <div class="health-pill unknown" id="global-health">Checking fleet…</div>
+        </div>
+      </header>
+
+      <section class="stats" id="stats">
+        <div class="stat-card"><div class="stat-label">Total</div><div class="stat-value" id="stat-total">0</div></div>
+        <div class="stat-card"><div class="stat-label">Online</div><div class="stat-value ok" id="stat-online">0</div></div>
+        <div class="stat-card"><div class="stat-label">Offline</div><div class="stat-value bad" id="stat-offline">0</div></div>
+        <div class="stat-card"><div class="stat-label">Versions</div><div class="stat-value" id="stat-versions">0</div></div>
+      </section>
+
+      <section class="content">
+        <div class="panel detail-panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Device</div>
+              <div class="panel-sub" id="detail-sub">Select a device to manage its config.</div>
+            </div>
+            <div class="panel-actions" id="detail-actions" style="display:none">
+              <button class="btn btn-ghost" id="btn-open">Open web page</button>
+              <button class="btn btn-ghost" id="btn-check">Check health</button>
+              <button class="btn btn-ghost" id="btn-screen">Screen</button>
+              <button class="btn btn-ghost" id="btn-reboot">Reboot</button>
+              <button class="btn btn-ghost" id="btn-edit">Edit</button>
+              <button class="btn btn-danger" id="btn-delete">Delete</button>
+            </div>
+          </div>
+          <div id="detail-body" class="empty-state">
+            <div class="empty-icon">▣</div>
+            <div class="empty-title">No device selected</div>
+            <div class="empty-text">Add a panel to track its health, open its dashboard, and manage config versions.</div>
+            <button class="btn btn-primary" id="btn-add-empty">Add device</button>
+          </div>
+        </div>
+
+        <div class="panel versions-panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Config versions</div>
+              <div class="panel-sub" id="versions-sub">Snapshots for the selected device.</div>
+            </div>
+            <div class="panel-actions" id="version-actions" style="display:none">
+              <button class="btn btn-ghost" id="btn-pull">Pull from device</button>
+              <button class="btn btn-ghost" id="btn-upload-config">Upload config</button>
+              <button class="btn btn-primary" id="btn-snapshot">New snapshot</button>
+            </div>
+          </div>
+          <div id="versions-body" class="empty-state small">
+            <div class="empty-title">No versions yet</div>
+            <div class="empty-text">Pull the live config or save a local snapshot.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal" id="modal" aria-hidden="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="panel-title" id="modal-title">Modal</div>
+          <div class="panel-sub" id="modal-sub"></div>
+        </div>
+        <button class="icon-btn" id="modal-close" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-foot" id="modal-foot"></div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
