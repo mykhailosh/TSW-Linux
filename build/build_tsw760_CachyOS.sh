@@ -1,12 +1,13 @@
 #!/bin/bash
 # =============================================================================
-# build_tsw_mainline.sh - microSD image for the Crestron TSW-1060 (Amlogic S812):
+# build_tsw760_mainline.sh - microSD image for the Crestron TSW-760 (Amlogic S812):
 # Debian 12 (armhf) with a current Linux 6.12 LTS kernel, no Android.
+# Panel: 1024x600 LVDS; vendor stage2 DTB aml_dt=yushan_one_7inch.
 # The panel's eMMC is not touched: Crestron U-Boot on eMMC loads the kernel and DTB from the card's FAT partition.
 #
 # What it does (everything from scratch):
-#   1. kernel: v6.12.114 sources + TSW-1060 board description + sound patch (hrtimer for the FIFO),
-#      configuration kernel/config-tsw1060 -> uImage, DTBs (DSP and bypass), modules;
+#   1. kernel: v6.12.114 sources + TSW-760 board description + sound patch (hrtimer for the FIFO),
+#      configuration kernel/config-tsw760 -> uImage, DTBs (DSP and bypass), modules;
 #   2. Debian 12 root filesystem (systemd, OpenSSH, DHCP on eth0, ntpdate, matchbox and Firefox ESR kiosk);
 #   3. sound: system-wide PulseAudio (the device never suspends, so the I2S clock never stops),
 #      JTAG off on the I2S lines, TFA9890 amplifiers in DSP mode with the Jabil profile;
@@ -15,8 +16,9 @@
 #   4. image: the first 80 MiB (U-Boot copy, environment, FAT) from the original card image,
 #      kernel/DTB in FAT, U-Boot environment (boots the new kernel via preboot).
 #
-# Usage (Debian 12 / Ubuntu 22.04+ (including 26.04) x86_64, root, internet):
-#   sudo ./build_tsw_mainline.sh <original Crestron SD image> [output image]
+# Usage (Debian 12 / Ubuntu 22.04+ (including 26.04) / Arch or CachyOS x86_64, root, internet):
+#   sudo ./build_tsw760_mainline.sh <original Crestron SD image> [output image]
+# On Arch-based hosts the armhf cross compiler comes from the AUR (an AUR helper is required).
 # Options (environment variables):
 #   DTB_DEFAULT=bypass boot the DTB without the DSP mode by default (tfa989x driver)
 #   KERNEL_DIR=path    a ready, clean 6.12.114 source tree instead of downloading it
@@ -31,7 +33,8 @@
 # Details handled here (all verified on a panel):
 #   * Boot: Crestron U-Boot rewrites bootcmd itself -> ";run boot_mainline" at the end of preboot.
 #   * Memory: the DTB has linux,usable-memory-range (the first 2 MiB are firmware).
-#   * Display: simpledrm on the U-Boot buffer @0x07900000 (+ clk_ignore_unused pd_ignore_unused).
+#   * Display: simpledrm on the U-Boot buffer @0x07900000 (1024x600; vendor aml_dt=yushan_one_7inch)
+#     (+ clk_ignore_unused pd_ignore_unused cpufreq.off=1).
 #   * Network: RMII; random MAC, one per card (tsw-mac, /etc/default/tsw-mac);
 #     the interface name is fixed by net.ifnames=0 -> eth0.
 #   * Sound: the bootloader leaves JTAG on GPIOAO_8..11 (the I2S lines) -> tsw-jtag-off service;
@@ -44,23 +47,28 @@
 #   * Microphone: mainline has no AUDIN driver -> the mic/snd-tsw-audin.c module is built here too.
 #   * Camera: mainline has no CSI-2 receiver for Meson8 -> kernel patches 0003-0006 (not yet tested on a panel).
 #   * H.264 decoder: mainline meson-vdec knows only GX -> patch 0007 and meson8_h264.bin.
-#   * Boot logo: U-Boot "prepare" loads LOGO.BMP (logo/logo.bmp) from FAT, else the Crestron logo
+#   * Boot logo: U-Boot "prepare" loads LOGO.BMP (logo/logo-tsw760.bmp) from FAT, else the Crestron logo
 #     from the eMMC logo partition.
 #   * All service messages in the image are in English.
 # =============================================================================
 set -euo pipefail
 
 SRC_IMG="${1:-}"
-OUT_IMG="${2:-tsw-1060-mainline.img}"
+OUT_IMG="${2:-tsw-760-mainline.img}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KIN="$HERE/kernel"                  # dts, patches, kernel configuration
-SND="$HERE/sound"                   # sound
-BKL="$HERE/backlight"               # backlight
-BTN="$HERE/buttons"                 # side buttons
-MIC="$HERE/mic"                     # microphone
-NET="$HERE/net"                     # MAC address
-VDEC="$HERE/vdec"                   # H.264 decoder microcode and check
-KIOSK="$HERE/kiosk"                 # fullscreen web kiosk
+REPO_ROOT="$(cd "$HERE/.." && pwd)"
+# allow running from build/ or repo root
+if [ -d "$REPO_ROOT/kernel" ]; then
+  REPO_ROOT="$HERE"
+fi
+KIN="$REPO_ROOT/kernel"                  # dts, patches, kernel configuration
+SND="$REPO_ROOT/sound"                   # sound
+BKL="$REPO_ROOT/backlight"               # backlight
+BTN="$REPO_ROOT/buttons"                 # side buttons
+MIC="$REPO_ROOT/mic"                     # microphone
+NET="$REPO_ROOT/net"                     # MAC address
+VDEC="$REPO_ROOT/vdec"                   # H.264 decoder microcode and check
+KIOSK="$REPO_ROOT/kiosk"                 # fullscreen web kiosk
 KIOSK_URL="${KIOSK_URL:-http://192.168.20.130:8123}"
 VDEC_FW_SRC="${VDEC_FW_SRC:-}"
 BUILD_HOME="$HOME"
@@ -78,7 +86,7 @@ JOBS="${JOBS:-$(nproc)}"
 SUITE="${SUITE:-bookworm}"
 MIRROR="${MIRROR:-http://deb.debian.org/debian}"
 DEBIAN_KEYRING="${DEBIAN_KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg}"
-NEW_HOSTNAME="${NEW_HOSTNAME:-tsw-1060}"
+NEW_HOSTNAME="${NEW_HOSTNAME:-tsw-760}"
 USER_NAME="${USER_NAME:-tsw}"
 PASSWORD="${PASSWORD:-tsw}"
 DTB_DEFAULT="${DTB_DEFAULT:-dsp}"
@@ -96,6 +104,7 @@ mkdir -p "$(dirname "$LOG_FILE")"
 } >> "$LOG_FILE"
 exec 3>&1
 exec > >(tee -a "$LOG_FILE") 2>&1
+LOG_TEE_PID=$!   # flushed in on_exit, so failed runs keep their last output
 
 if [ -t 3 ]; then
   C_GREEN=$'\033[1;32m'; C_YELLOW=$'\033[1;33m'; C_RED=$'\033[1;31m'; C_OFF=$'\033[0m'
@@ -105,6 +114,10 @@ fi
 log()  { local line="[$(date '+%F %T')] ==> $*"; printf '\n%s%s%s\n' "$C_GREEN" "$line" "$C_OFF" >&3; printf '\n%s\n' "$line" >> "$LOG_FILE"; }
 warn() { local line="[$(date '+%F %T')] warning: $*"; printf '%s%s%s\n' "$C_YELLOW" "$line" "$C_OFF" >&3; printf '%s\n' "$line" >> "$LOG_FILE"; }
 die()  { local line="[$(date '+%F %T')] ERROR: $*"; printf '\n%s%s%s\n' "$C_RED" "$line" "$C_OFF" >&3; printf '\n%s\n' "$line" >> "$LOG_FILE"; exit 1; }
+
+case "$WORK" in
+  *[[:space:]]*) die "WORK must not contain spaces (Linux Makefiles cannot build there); set WORK=$BUILD_HOME/tsw-mainline-build" ;;
+esac
 
 ROOT=""
 cleanup() {
@@ -119,13 +132,20 @@ on_exit() {
     printf '\n%s\n' "$line" >> "$LOG_FILE"
   fi
   cleanup
+  # Close the pipe to tee and let it flush; otherwise the child's last lines
+  # (often the actual error) can be lost when the script exits on a failure.
+  exec 1>&- 2>&-
+  wait "$LOG_TEE_PID" 2>/dev/null || true
   return "$status"
 }
 trap on_exit EXIT
 
-case "$WORK" in
-  *[[:space:]]*) die "WORK must not contain spaces (Linux Makefiles cannot build there); set WORK=$BUILD_HOME/tsw-mainline-build" ;;
-esac
+install_text() {
+  local src="$1" dst="$2" mode="$3"; shift 3
+  mkdir -p "$(dirname "$dst")"
+  sed -e 's/TSW-1060/TSW-760/g' -e 's/TSW1060/TSW760/g' "$@" "$src" > "$dst"
+  chmod "$mode" "$dst"
+}
 
 binfmt_arm_enabled() {
   local n
@@ -140,7 +160,8 @@ enable_qemu_arm() {
     mountpoint -q /proc/sys/fs/binfmt_misc || mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc >/dev/null 2>&1 || true
     command -v update-binfmts >/dev/null 2>&1 && update-binfmts --enable qemu-arm >/dev/null 2>&1 || true
     if ! binfmt_arm_enabled; then
-      for conf in /usr/lib/binfmt.d/qemu-arm.conf /etc/binfmt.d/qemu-arm.conf; do
+      for conf in /usr/lib/binfmt.d/qemu-arm.conf /etc/binfmt.d/qemu-arm.conf \
+                  /usr/lib/binfmt.d/qemu-arm-static.conf /etc/binfmt.d/qemu-arm-static.conf; do
         [ -r "$conf" ] || continue
         IFS= read -r spec < "$conf" || true
         [ -n "$spec" ] && printf '%s' "$spec" > /proc/sys/fs/binfmt_misc/register 2>/dev/null || true
@@ -161,8 +182,8 @@ P2_START=163840                     # root filesystem up to the end of the image
 IMG_MIB="${IMG_MIB:-3600}"          # fits any "4 GB" card
 
 KADDR=0x12000000; DADDR=0x11800000
-INITARGS="root=/dev/mmcblk0p2 rootwait rw rootfstype=ext4 console=tty0 console=ttyAML0,115200n8 earlycon clk_ignore_unused pd_ignore_unused fbcon=nodefer net.ifnames=0"
-BOOT_MAINLINE="mmcinfo;fatload mmc 0 $KADDR UIMAGE.TSW;fatload mmc 0 $DADDR TSW1060.DTB;bootm $KADDR - $DADDR"
+INITARGS="root=/dev/mmcblk0p2 rootwait rw rootfstype=ext4 console=tty0 console=ttyAML0,115200n8 earlycon clk_ignore_unused pd_ignore_unused cpufreq.off=1 fbcon=nodefer net.ifnames=0"
+BOOT_MAINLINE="mmcinfo;fatload mmc 0 $KADDR UIMAGE.TSW;fatload mmc 0 $DADDR TSW760.DTB;bootm $KADDR - $DADDR"
 
 PACKAGES="systemd,systemd-sysv,dbus,ifupdown,isc-dhcp-client,\
 openssh-server,sudo,iproute2,iputils-ping,procps,psmisc,nano,vim,less,kmod,netbase,ca-certificates,wget,\
@@ -172,11 +193,11 @@ firefox-esr matchbox-window-manager sddm xserver-xorg x11-xserver-utils libgl1-m
 libpam-systemd fonts-noto-core"
 
 [ "$(id -u)" = 0 ] || die "root is required (sudo)"
-for f in "$KIN/meson8m2-crestron-tsw1060.dts" "$KIN/meson8m2-crestron-tsw1060-tfadsp.dts" "$KIN/config-tsw1060"; do
+for f in "$KIN/meson8m2-crestron-tsw760.dts" "$KIN/meson8m2-crestron-tsw760-tfadsp.dts" "$KIN/config-tsw760"; do
   [ -f "$f" ] || die "missing $f (the kernel folder next to this script)"
 done
-[ -f "$MIC/snd-tsw-audin.c" ] || die "missing $MIC/snd-tsw-audin.c (the mic folder next to this script)"
-[ -f "$VDEC/make-meson8-h264-fw.py" ] || die "missing $VDEC/make-meson8-h264-fw.py (the vdec folder next to this script)"
+[ -f "$MIC/snd-tsw-audin.c" ] || die "missing $MIC/snd-tsw-audin.c (mic/ in the repository)"
+[ -f "$VDEC/make-meson8-h264-fw.py" ] || die "missing $VDEC/make-meson8-h264-fw.py (vdec/ in the repository)"
 if [ "$KERNEL_ONLY" != 1 ]; then
   [ -n "$SRC_IMG" ] || die "Usage: sudo $0 <original Crestron SD image> [output image]"
   [ -f "$SRC_IMG" ] || die "original image not found: $SRC_IMG"
@@ -232,35 +253,87 @@ fi
 
 # --- 1. Host tools -------------------------------------------------------------
 log "Build tools"
+HOST_ID=""; HOST_LIKE=""
+if [ -r /etc/os-release ]; then
+  HOST_ID="$(. /etc/os-release && printf '%s' "${ID:-}")"
+  HOST_LIKE="$(. /etc/os-release && printf '%s' "${ID_LIKE:-}")"
+fi
+case " $HOST_ID $HOST_LIKE " in
+  *" arch "*) PKG_FAMILY=arch ;;
+  *" debian "*) PKG_FAMILY=apt ;;
+  *)
+    if command -v pacman >/dev/null 2>&1; then PKG_FAMILY=arch
+    elif command -v apt-get >/dev/null 2>&1; then PKG_FAMILY=apt
+    else die "unsupported host ($HOST_ID): install Debian/Ubuntu or Arch/CachyOS"
+    fi ;;
+esac
+log "Package manager: $PKG_FAMILY (host ID: ${HOST_ID:-unknown})"
+
 NEED=""
 need() { command -v "$1" >/dev/null || NEED="$NEED $2"; }
 need make make;  need patch patch;  need gcc gcc;  need bc bc;  need bison bison;  need flex flex;  need perl perl
-need ${CROSS}gcc gcc-arm-linux-gnueabihf;  need mkimage u-boot-tools;  need dtc device-tree-compiler
-need xz xz-utils;  need wget wget;  need depmod kmod;  need python3 python3
-dpkg -s libssl-dev >/dev/null 2>&1 || NEED="$NEED libssl-dev"
+if [ "$PKG_FAMILY" = arch ]; then
+  need mkimage uboot-tools;  need dtc dtc
+  need xz xz;  need wget wget;  need depmod kmod;  need python3 python
+  pacman -Qi openssl >/dev/null 2>&1 || NEED="$NEED openssl"
+else
+  need ${CROSS}gcc gcc-arm-linux-gnueabihf;  need mkimage u-boot-tools;  need dtc device-tree-compiler
+  need xz xz-utils;  need wget wget;  need depmod kmod;  need python3 python3
+  dpkg -s libssl-dev >/dev/null 2>&1 || NEED="$NEED libssl-dev"
+fi
 if [ "$KERNEL_ONLY" != 1 ]; then
   need debootstrap debootstrap;  need mke2fs e2fsprogs;  need mcopy mtools
-  # Ubuntu 26.04 ships qemu-arm (static) in qemu-user; qemu-user-static is only a virtual package there.
   QEMU_CMD=""
   for q in qemu-arm-static qemu-arm; do
     if command -v "$q" >/dev/null 2>&1; then QEMU_CMD="$q"; break; fi
   done
   if [ -z "$QEMU_CMD" ]; then
-    if apt-cache show qemu-user-static 2>/dev/null | grep -q '^Package: qemu-user-static$'; then
-      QEMU_CMD=qemu-arm-static; NEED="$NEED qemu-user-static"
+    QEMU_CMD=qemu-arm-static
+    if [ "$PKG_FAMILY" = arch ]; then
+      NEED="$NEED qemu-user-static qemu-user-static-binfmt"
+    elif apt-cache show qemu-user-static 2>/dev/null | grep -q '^Package: qemu-user-static$'; then
+      NEED="$NEED qemu-user-static"
     else
       QEMU_CMD=qemu-arm; NEED="$NEED qemu-user qemu-user-binfmt"
     fi
-  elif [ "$QEMU_CMD" = qemu-arm ] && ! dpkg -s qemu-user-binfmt >/dev/null 2>&1; then
-    NEED="$NEED qemu-user-binfmt"
+  elif [ "$QEMU_CMD" = qemu-arm ]; then
+    if [ "$PKG_FAMILY" = arch ]; then
+      [ -r /usr/lib/binfmt.d/qemu-arm.conf ] || NEED="$NEED qemu-user-binfmt"
+    else
+      dpkg -s qemu-user-binfmt >/dev/null 2>&1 || NEED="$NEED qemu-user-binfmt"
+    fi
+  elif [ "$PKG_FAMILY" = arch ]; then
+    [ -r /usr/lib/binfmt.d/qemu-arm-static.conf ] || [ -r /etc/binfmt.d/qemu-arm-static.conf ] || \
+      NEED="$NEED qemu-user-static-binfmt"
   fi
   [ -f "$DEBIAN_KEYRING" ] || NEED="$NEED debian-archive-keyring"
-  dpkg -s binfmt-support >/dev/null 2>&1 || NEED="$NEED binfmt-support"
+  [ "$PKG_FAMILY" = arch ] || dpkg -s binfmt-support >/dev/null 2>&1 || NEED="$NEED binfmt-support"
 fi
 if [ -n "$NEED" ]; then
   log "Installing host packages:$NEED"
-  apt-get update && apt-get install -y $NEED
+  if [ "$PKG_FAMILY" = arch ]; then
+    pacman -S --noconfirm --needed $NEED
+  else
+    apt-get update && apt-get install -y $NEED
+  fi
 fi
+if [ "$PKG_FAMILY" = arch ] && ! command -v "${CROSS}gcc" >/dev/null 2>&1; then
+  AUR_HELPER=""
+  for h in yay paru; do
+    if command -v "$h" >/dev/null 2>&1; then AUR_HELPER="$h"; break; fi
+  done
+  [ -n "$AUR_HELPER" ] || die "missing ${CROSS}gcc: install an AUR helper (yay/paru) or the AUR package arm-linux-gnueabihf-gcc-bin manually"
+  AUR_RUN=()
+  if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && command -v runuser >/dev/null 2>&1; then
+    AUR_RUN=(runuser -u "$SUDO_USER" --)
+  fi
+  log "Installing the armhf cross compiler from the AUR with $AUR_HELPER"
+  "${AUR_RUN[@]}" "$AUR_HELPER" -S --noconfirm --needed \
+    arm-linux-gnueabihf-gcc-bin arm-linux-gnueabihf-binutils-bin \
+    arm-linux-gnueabihf-glibc-bin arm-linux-gnueabihf-glibc-headers-bin || \
+  "${AUR_RUN[@]}" "$AUR_HELPER" -S --noconfirm --needed arm-linux-gnueabihf-gcc
+fi
+command -v "${CROSS}gcc" >/dev/null 2>&1 || die "${CROSS}gcc not found"
 if [ "$KERNEL_ONLY" != 1 ]; then
   command -v "$QEMU_CMD" >/dev/null 2>&1 || die "qemu interpreter $QEMU_CMD not found (install qemu-user or qemu-user-static)"
   log "QEMU interpreter: $(command -v "$QEMU_CMD")"
@@ -284,12 +357,15 @@ else
   fi
 fi
 [ -f "$KSRC/Makefile" ] || die "no kernel sources in $KSRC"
+case "$KSRC" in
+  *[[:space:]]*) die "kernel source path contains spaces: $KSRC (copy it to a path without spaces)" ;;
+esac
 
-log "TSW-1060 board and kernel patches"
+log "TSW-760 board and kernel patches"
 DTSDIR="$KSRC/arch/arm/boot/dts/amlogic"
-cp "$KIN/meson8m2-crestron-tsw1060.dts" "$KIN/meson8m2-crestron-tsw1060-tfadsp.dts" "$DTSDIR/"
-grep -q 'meson8m2-crestron-tsw1060-tfadsp.dtb' "$DTSDIR/Makefile" || \
-  echo 'dtb-$(CONFIG_MACH_MESON8) += meson8m2-crestron-tsw1060.dtb meson8m2-crestron-tsw1060-tfadsp.dtb' >> "$DTSDIR/Makefile"
+cp "$KIN/meson8m2-crestron-tsw760.dts" "$KIN/meson8m2-crestron-tsw760-tfadsp.dts" "$DTSDIR/"
+grep -q 'meson8m2-crestron-tsw760-tfadsp.dtb' "$DTSDIR/Makefile" || \
+  echo 'dtb-$(CONFIG_MACH_MESON8) += meson8m2-crestron-tsw760.dtb meson8m2-crestron-tsw760-tfadsp.dtb' >> "$DTSDIR/Makefile"
 for p in "$KIN"/*.patch; do
   [ -e "$p" ] || continue
   if patch -d "$KSRC" -p1 -N --dry-run -s < "$p" >/dev/null 2>&1; then
@@ -302,26 +378,27 @@ for p in "$KIN"/*.patch; do
 done
 
 log "Building the kernel ($JOBS jobs; about 25 min on 2 cores)"
-cp "$KIN/config-tsw1060" "$KOUT/.config"
-KM="make -C $KSRC O=$KOUT ARCH=arm CROSS_COMPILE=$CROSS"
-$KM olddefconfig >/dev/null
-$KM -j"$JOBS" zImage modules amlogic/meson8m2-crestron-tsw1060.dtb amlogic/meson8m2-crestron-tsw1060-tfadsp.dtb
-KREL="$($KM -s --no-print-directory kernelrelease)"
+cp "$KIN/config-tsw760" "$KOUT/.config"
+KM=(make -C "$KSRC" O="$KOUT" ARCH=arm CROSS_COMPILE="$CROSS")
+"${KM[@]}" olddefconfig >/dev/null
+"${KM[@]}" -j"$JOBS" zImage modules amlogic/meson8m2-crestron-tsw760.dtb amlogic/meson8m2-crestron-tsw760-tfadsp.dtb
+KREL="$("${KM[@]}" -s --no-print-directory kernelrelease)"
 echo "  kernel version: $KREL"
 
-mkimage -A arm -O linux -T kernel -C none -a 0x00208000 -e 0x00208000 -n "tsw1060 $KREL" \
+mkimage -A arm -O linux -T kernel -C none -a 0x00208000 -e 0x00208000 -n "tsw760 $KREL" \
   -d "$KOUT/arch/arm/boot/zImage" "$ART/UIMAGE.TSW" >/dev/null
 # spare room in the DTB: U-Boot adds /chosen and memory
-dtc -q -I dtb -O dtb -p 8192 -o "$ART/TSW1060-DSP.DTB" "$KOUT/arch/arm/boot/dts/amlogic/meson8m2-crestron-tsw1060-tfadsp.dtb"
-dtc -q -I dtb -O dtb -p 8192 -o "$ART/TSW1060-BYPASS.DTB" "$KOUT/arch/arm/boot/dts/amlogic/meson8m2-crestron-tsw1060.dtb"
+dtc -q -I dtb -O dtb -p 8192 -o "$ART/TSW760-DSP.DTB" "$KOUT/arch/arm/boot/dts/amlogic/meson8m2-crestron-tsw760-tfadsp.dtb"
+dtc -q -I dtb -O dtb -p 8192 -o "$ART/TSW760-BYPASS.DTB" "$KOUT/arch/arm/boot/dts/amlogic/meson8m2-crestron-tsw760.dtb"
 rm -rf "$ART/modroot"; mkdir -p "$ART/modroot"
-$KM INSTALL_MOD_PATH="$ART/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
+"${KM[@]}" INSTALL_MOD_PATH="$ART/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
 # microphone module: out of tree, built in a copy (M= writes into the source folder)
 rm -rf "$WORK/mic"; mkdir -p "$WORK/mic"
 cp "$MIC/snd-tsw-audin.c" "$WORK/mic/"
+sed -i -e 's/TSW-1060/TSW-760/g' -e 's/TSW1060/TSW760/g' "$WORK/mic/snd-tsw-audin.c"
 echo 'obj-m := snd-tsw-audin.o' > "$WORK/mic/Kbuild"
-$KM M="$WORK/mic" modules
-$KM M="$WORK/mic" INSTALL_MOD_PATH="$ART/modroot" INSTALL_MOD_STRIP=1 INSTALL_MOD_DIR=extra modules_install >/dev/null
+"${KM[@]}" M="$WORK/mic" modules
+"${KM[@]}" M="$WORK/mic" INSTALL_MOD_PATH="$ART/modroot" INSTALL_MOD_STRIP=1 INSTALL_MOD_DIR=extra modules_install >/dev/null
 rm -f "$ART/modroot/lib/modules/$KREL/build" "$ART/modroot/lib/modules/$KREL/source"
 # H.264 decoder microcode (meson-vdec, patch 0007): built from the vendor 3.10 headers,
 # downloaded from GitHub unless VDEC_FW_SRC names a folder with them; goes with the modules
@@ -349,8 +426,23 @@ if [ -e "$ROOT" ]; then
   fi
 fi
 
+DB_DIR=""
+if [ "$PKG_FAMILY" = arch ]; then
+  DB_DIR="$WORK/debootstrap-dir"
+  mkdir -p "$DB_DIR"
+  for f in /usr/share/debootstrap/*; do
+    [ -e "$f" ] || continue
+    b="$(basename "$f")"
+    [ "$b" = arch ] && continue
+    ln -sfn "$f" "$DB_DIR/$b"
+  done
+  printf 'amd64\n' > "$DB_DIR/arch"
+fi
+DEBOOTSTRAP_CMD=(debootstrap)
+[ -z "$DB_DIR" ] || DEBOOTSTRAP_CMD=(env DEBOOTSTRAP_DIR="$DB_DIR" debootstrap)
+
 log "debootstrap $SUITE armhf (first stage)"
-debootstrap --arch=armhf --variant=minbase --foreign \
+"${DEBOOTSTRAP_CMD[@]}" --arch=armhf --variant=minbase --foreign \
   --keyring="$DEBIAN_KEYRING" \
   --include="$PACKAGES" \
   "$SUITE" "$ROOT" "$MIRROR"
@@ -394,7 +486,7 @@ mkdir -p "$ROOT/boot/fat"
 # Network: RMII + SMSC LAN8720, the MAC is set by the tsw-mac service (net/). net.ifnames=0 on the kernel command line ->
 # the interface is always eth0 (otherwise udev calls it end0).
 cat > "$ROOT/etc/network/interfaces" <<'EOF'
-# TSW-1060: wired Ethernet (RMII, SMSC LAN8720), DHCP
+# TSW-760: wired Ethernet (RMII, SMSC LAN8720), DHCP
 auto lo
 iface lo inet loopback
 
@@ -409,7 +501,7 @@ echo '/dev/mmcblk0  0x100000  0x10000  0x10000' > "$ROOT/etc/fw_env.config"
 # SSH host keys are created on the first boot (every card has its own)
 cat > "$ROOT/etc/systemd/system/tsw-firstboot.service" <<'EOF'
 [Unit]
-Description=TSW-1060: generate SSH host keys on first boot
+Description=TSW-760: generate SSH host keys on first boot
 ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
 Before=ssh.service
 
@@ -425,7 +517,7 @@ EOF
 # The counters go first: they must not depend on the network. ntpdate retries until the network is up.
 cat > "$ROOT/usr/local/sbin/tsw-bootok" <<'EOF'
 #!/bin/sh
-# TSW-1060: boot finished: reset the U-Boot boot counters, then set the time.
+# TSW-760: boot finished: reset the U-Boot boot counters, then set the time.
 for v in boot_retry golden_boot_retry; do
     cur=$(fw_printenv -n "$v" 2>/dev/null || echo "?")
     [ "$cur" = "0" ] || fw_setenv "$v" 0
@@ -442,7 +534,7 @@ EOF
 chmod 755 "$ROOT/usr/local/sbin/tsw-bootok"
 cat > "$ROOT/etc/systemd/system/tsw-bootok.service" <<'EOF'
 [Unit]
-Description=TSW-1060: reset boot_retry, set the time
+Description=TSW-760: reset boot_retry, set the time
 After=multi-user.target
 Wants=network-online.target
 
@@ -455,40 +547,50 @@ WantedBy=multi-user.target
 EOF
 
 # Sound: see sound/ (tsw-jtag-off, tsw-sound, tsw-tfa, PulseAudio/ALSA settings)
-install -m 755 "$SND/tsw-tfa" "$ROOT/usr/local/bin/tsw-tfa"
-install -D -m 644 "$SND/tsw-tfa-jabil.json" "$ROOT/usr/local/share/tsw-tfa/tsw-tfa-jabil.json"
-install -m 755 "$SND/tsw-jtag-off" "$SND/tsw-sound" "$ROOT/usr/local/sbin/"
-install -m 644 "$SND/tsw-jtag-off.service" "$SND/tsw-sound.service" "$ROOT/etc/systemd/system/"
-sed "s/^TSW_VOLUME=.*/TSW_VOLUME=$SND_VOLUME/" "$SND/tsw-sound.default" > "$ROOT/etc/default/tsw-sound"
+install_text "$SND/tsw-tfa" "$ROOT/usr/local/bin/tsw-tfa" 755
+install_text "$SND/tsw-tfa-jabil.json" "$ROOT/usr/local/share/tsw-tfa/tsw-tfa-jabil.json" 644
+install_text "$SND/tsw-jtag-off" "$ROOT/usr/local/sbin/tsw-jtag-off" 755
+install_text "$SND/tsw-sound" "$ROOT/usr/local/sbin/tsw-sound" 755
+install_text "$SND/tsw-jtag-off.service" "$ROOT/etc/systemd/system/tsw-jtag-off.service" 644
+install_text "$SND/tsw-sound.service" "$ROOT/etc/systemd/system/tsw-sound.service" 644
+install_text "$SND/tsw-sound.default" "$ROOT/etc/default/tsw-sound" 644 \
+  -e "s/^TSW_VOLUME=.*/TSW_VOLUME=$SND_VOLUME/"
 
 # Backlight: see backlight/ (the mp3309c module with patch 0002 is in the kernel)
-install -m 755 "$BKL/tsw-backlight" "$ROOT/usr/local/bin/tsw-backlight"
-install -m 644 "$BKL/tsw-backlight.default" "$ROOT/etc/default/tsw-backlight"
-install -m 644 "$BKL/tsw-backlight.service" "$ROOT/etc/systemd/system/"
+install_text "$BKL/tsw-backlight" "$ROOT/usr/local/bin/tsw-backlight" 755
+install_text "$BKL/tsw-backlight.default" "$ROOT/etc/default/tsw-backlight" 644 \
+  -e 's/^MIN_LEVEL=.*/MIN_LEVEL=2          # lowest level used by auto brightness/' \
+  -e 's/^MAX_LEVEL=.*/MAX_LEVEL=29         # highest level (vendor DTB dim_max=29, dim_min=2)/' \
+  -e 's/^FIXED_LEVEL=.*/FIXED_LEVEL=12       # brightness when AUTO=no/' \
+  -e 's/^DIM_LEVEL=.*/DIM_LEVEL=2          # brightness while dimmed/' \
+  -e 's/^TOUCH_NAME=.*/TOUCH_NAME=TSW-760 touchscreen,ft5x06    # touchscreen device name parts, preferred first/'
+install_text "$BKL/tsw-backlight.service" "$ROOT/etc/systemd/system/tsw-backlight.service" 644
 
 # Side buttons: see buttons/
-install -m 755 "$BTN/tsw-buttons" "$ROOT/usr/local/bin/tsw-buttons"
-install -m 644 "$BTN/tsw-buttons.default" "$ROOT/etc/default/tsw-buttons"
-install -m 644 "$BTN/tsw-buttons.service" "$ROOT/etc/systemd/system/"
+install_text "$BTN/tsw-buttons" "$ROOT/usr/local/bin/tsw-buttons" 755
+install_text "$BTN/tsw-buttons.default" "$ROOT/etc/default/tsw-buttons" 644 \
+  -e 's/^BUTTON_X=.*/BUTTON_X=1095                  # the buttons are reported as touches at this x (vendor x range 1060..1130) .../' \
+  -e 's/^BUTTON_Y=.*/BUTTON_Y=45 165 295 425 555    # ... and these y, top to bottom/' \
+  -e 's|^BUTTON_TOL=.*|BUTTON_TOL=45                   # allowed deviation of x/y|' \
+  -e 's|^KEYS=.*|KEYS=POWER HOME F14 UP DOWN       # Home = first page, Up/Down switch pages|'
+install_text "$BTN/tsw-buttons.service" "$ROOT/etc/systemd/system/tsw-buttons.service" 644
 echo uinput > "$ROOT/etc/modules-load.d/tsw-buttons.conf"
 
 # MAC: random, created on the first boot (not in the image: every card gets its own)
-install -m 755 "$NET/tsw-mac" "$ROOT/usr/local/sbin/tsw-mac"
-install -m 644 "$NET/tsw-mac.service" "$ROOT/etc/systemd/system/"
+install_text "$NET/tsw-mac" "$ROOT/usr/local/sbin/tsw-mac" 755
+install_text "$NET/tsw-mac.service" "$ROOT/etc/systemd/system/tsw-mac.service" 644
 
 # Microphone: see mic/ (no PulseAudio source yet: the ZL38051 gain is not tuned)
 echo snd-tsw-audin > "$ROOT/etc/modules-load.d/tsw-mic.conf"
-install -m 755 "$MIC/tsw-mic-check" "$ROOT/usr/local/bin/tsw-mic-check"
+install_text "$MIC/tsw-mic-check" "$ROOT/usr/local/bin/tsw-mic-check" 755
 # H.264 decoder check (the microcode came with the modules archive)
-install -m 755 "$VDEC/tsw-vdec-check" "$ROOT/usr/local/bin/tsw-vdec-check"
+install_text "$VDEC/tsw-vdec-check" "$ROOT/usr/local/bin/tsw-vdec-check" 755
 
 cp -L /etc/resolv.conf "$ROOT/etc/resolv.conf" 2>/dev/null || true
 
-mkdir -p "$ROOT/etc/X11/xorg.conf.d" "$ROOT/etc/sddm.conf.d"
-install -m 644 "$KIOSK/10-tsw-modesetting.conf" "$ROOT/etc/X11/xorg.conf.d/10-tsw-modesetting.conf"
-sed "s|@USER_NAME@|$USER_NAME|" "$KIOSK/sddm.conf" > "$ROOT/etc/sddm.conf.d/tsw.conf"
-sed "s|@KIOSK_URL@|$KIOSK_URL|" "$KIOSK/tsw-kiosk" > "$ROOT/usr/local/bin/tsw-kiosk"
-chmod 755 "$ROOT/usr/local/bin/tsw-kiosk"
+install -D -m 644 "$KIOSK/10-tsw-modesetting.conf" "$ROOT/etc/X11/xorg.conf.d/10-tsw-modesetting.conf"
+install_text "$KIOSK/sddm.conf" "$ROOT/etc/sddm.conf.d/tsw.conf" 644 -e "s|@USER_NAME@|$USER_NAME|"
+install_text "$KIOSK/tsw-kiosk" "$ROOT/usr/local/bin/tsw-kiosk" 755 -e "s|@KIOSK_URL@|$KIOSK_URL|"
 install -D -m 644 "$KIOSK/kiosk.desktop" "$ROOT/usr/share/xsessions/kiosk.desktop"
 install -D -m 644 "$KIOSK/user.js" "$ROOT/home/$USER_NAME/.mozilla/firefox/kiosk/user.js"
 
@@ -508,6 +610,7 @@ EOF
 log "Packages and users (in chroot)"
 cat > "$ROOT/tmp/setup.sh" <<EOF
 set -e
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 apt-get update
 apt-get install -y --no-install-recommends $CHROOT_PACKAGES
@@ -530,14 +633,14 @@ rm -f "$ROOT/tmp/setup.sh"
 
 # Sound settings: after installing pulseaudio (the package ships its own versions)
 [ -f "$ROOT/etc/pulse/system.pa.orig" ] || cp "$ROOT/etc/pulse/system.pa" "$ROOT/etc/pulse/system.pa.orig"
-install -m 644 "$SND/system.pa" "$ROOT/etc/pulse/system.pa"
-install -D -m 644 "$SND/tsw.conf" "$ROOT/etc/pulse/daemon.conf.d/tsw.conf"
-install -D -m 644 "$SND/client.conf" "$ROOT/etc/pulse/client.conf.d/tsw.conf"
-install -m 644 "$SND/asound.conf" "$ROOT/etc/asound.conf"
+install_text "$SND/system.pa" "$ROOT/etc/pulse/system.pa" 644
+install_text "$SND/tsw.conf" "$ROOT/etc/pulse/daemon.conf.d/tsw.conf" 644
+install_text "$SND/client.conf" "$ROOT/etc/pulse/client.conf.d/tsw.conf" 644
+install_text "$SND/asound.conf" "$ROOT/etc/asound.conf" 644
 
 log "Kernel modules $KREL"
 tar -C "$ROOT" --keep-directory-symlink -xzf "$ART/modules-$KREL.tar.gz"
-chroot "$ROOT" /usr/bin/qemu-arm-static /usr/sbin/depmod -a "$KREL" || die "depmod $KREL failed"
+chroot "$ROOT" /usr/bin/qemu-arm-static /usr/sbin/depmod -a "$KREL"
 
 cleanup
 rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/usr/bin/qemu-arm-static" "$ROOT/usr/bin/qemu-arm"
@@ -595,10 +698,10 @@ PY
 export MTOOLS_SKIP_CHECK=1
 FAT="$OUT_IMG@@$(( P1_START * 512 ))"
 mdir -i "$FAT" ::/ >/dev/null || die "the original image has no FAT partition at 40 MiB"
-if [ "$DTB_DEFAULT" = dsp ]; then DTB_MAIN="$ART/TSW1060-DSP.DTB"; DTB_ALT="$ART/TSW1060-BYPASS.DTB"; ALT=TSW1060.BYP
-else DTB_MAIN="$ART/TSW1060-BYPASS.DTB"; DTB_ALT="$ART/TSW1060-DSP.DTB"; ALT=TSW1060.DSP; fi
+if [ "$DTB_DEFAULT" = dsp ]; then DTB_MAIN="$ART/TSW760-DSP.DTB"; DTB_ALT="$ART/TSW760-BYPASS.DTB"; ALT=TSW760.BYP
+else DTB_MAIN="$ART/TSW760-BYPASS.DTB"; DTB_ALT="$ART/TSW760-DSP.DTB"; ALT=TSW760.DSP; fi
 fatput() {
-  mcopy -o -i "$FAT" "$ART/UIMAGE.TSW" ::UIMAGE.TSW && mcopy -o -i "$FAT" "$DTB_MAIN" ::TSW1060.DTB &&
+  mcopy -o -i "$FAT" "$ART/UIMAGE.TSW" ::UIMAGE.TSW && mcopy -o -i "$FAT" "$DTB_MAIN" ::TSW760.DTB &&
   mcopy -o -i "$FAT" "$DTB_ALT" ::$ALT
 }
 if ! fatput 2>/dev/null; then
@@ -607,8 +710,8 @@ if ! fatput 2>/dev/null; then
   fatput || die "could not write the kernel/DTB to FAT"
 fi
 # boot logo: without the file U-Boot keeps showing the Crestron logo
-if [ -f "$HERE/logo/logo.bmp" ]; then
-  mcopy -o -i "$FAT" "$HERE/logo/logo.bmp" ::LOGO.BMP || warn "no room in FAT for the boot logo"
+if [ -f "$REPO_ROOT/logo/logo-tsw760.bmp" ]; then
+  mcopy -o -i "$FAT" "$REPO_ROOT/logo/logo-tsw760.bmp" ::LOGO.BMP || warn "no room in FAT for the boot logo"
 fi
 mdir -i "$FAT" ::/ | sed 's/^/  /'
 
@@ -656,7 +759,7 @@ cat <<EOF
   Kiosk: $KIOSK_URL (SDDM autologin, matchbox + Firefox ESR)
   MAC: random, created on the first boot; to set your own: MAC=... in /etc/default/tsw-mac, then reboot
 
-  Default DTB: $DTB_DEFAULT (TSW1060.DTB); the spare one is $ALT in FAT.
+  Default DTB: $DTB_DEFAULT (TSW760.DTB); the spare one is $ALT in FAT.
   Sound is ready about 15 s after start: dmesg | grep tsw-   ;   /usr/local/sbin/tsw-sound status
   Write to a SEPARATE microSD of 4 GB or more. Keep the original Crestron card: it is your rollback.
 EOF

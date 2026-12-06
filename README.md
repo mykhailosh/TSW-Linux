@@ -112,8 +112,8 @@ Pick the script for your panel and host; the second argument is optional (the de
 
 | Panel | Debian / Ubuntu | Arch / CachyOS / Manjaro |
 |---|---|---|
-| TSW-1060 | `sudo ./build_tsw1060_Ubuntu.sh <Crestron card image> [output image]` | `sudo ./build_tsw1060_CachyOS.sh <Crestron card image> [output image]` |
-| TSW-760 | `sudo ./build_tsw760_Ubuntu.sh <Crestron card image> [output image]` | `sudo ./build_tsw760_CachyOS.sh <Crestron card image> [output image]` |
+| TSW-1060 | `sudo ./build/build_tsw1060_Ubuntu.sh <Crestron card image> [output image]` | `sudo ./build/build_tsw1060_CachyOS.sh <Crestron card image> [output image]` |
+| TSW-760 | `sudo ./build/build_tsw760_Ubuntu.sh <Crestron card image> [output image]` | `sudo ./build/build_tsw760_CachyOS.sh <Crestron card image> [output image]` |
 
 The TSW-760 scripts use the 7 inch vendor DTB settings (`yushan_one_7inch`, 1024×600) and copy
 `logo/logo-tsw760.bmp`; the TSW-1060 scripts copy `logo/logo.bmp`. The Arch scripts detect the host
@@ -151,20 +151,27 @@ Options (environment variables):
 
 Log in as `tsw` or `root` over SSH (address from DHCP) or through UART `ttyAML0` at 115200. The screen shows only the kiosk page.
 
-## Layout
+## Repository layout
 
-| Folder | Contents | Install on a running panel |
-|---|---|---|
-| `kernel/` | DTS, patches, kernel configuration | through a build only |
-| `sound/` | `tsw-jtag-off`, `tsw-sound`, `tsw-tfa`, PulseAudio and ALSA settings | `sh install.sh` |
-| `backlight/` | `tsw-backlight` | `sh install.sh` |
-| `buttons/` | `tsw-buttons` | `sh install.sh` |
-| `mic/` | `snd-tsw-audin` driver, `tsw-mic-check` | `make WORK=<build folder>`, then `sh install.sh` |
-| `net/` | `tsw-mac` | `sh install.sh` |
-| `kiosk/` | `tsw-kiosk`, Firefox profile prefs, SDDM autologin and X config | `KIOSK_URL=... sh install.sh` |
-| `camera/` | `tsw-cam-diag.py`: clocks, receiver and sensor registers during a capture | copy, run as root |
-| `vdec/` | `make-meson8-h264-fw.py` (decoder microcode), `tsw-vdec-check` | the build installs the microcode; copy the check, run as root |
-| `logo/` | `logo.bmp` (TSW-1060), `logo-tsw760.bmp` (TSW-760), `make-logo.py` to make one from a picture | `sh install.sh`, `sh install.sh tsw760`, `sh install.sh remove` = Crestron logo |
+| Path | Contents |
+|---|---|
+| `build/` | Image build scripts (`build_tsw*_Ubuntu.sh`, `build_tsw*_CachyOS.sh`) |
+| `scripts/` | Host-side helpers (`install_haven_remote.sh`, `upload_haven_config.sh`) |
+| `kernel/` | DTS, patches, kernel configuration (used by the build only) |
+| `sound/` | `tsw-jtag-off`, `tsw-sound`, `tsw-tfa`, PulseAudio and ALSA settings |
+| `backlight/` | `tsw-backlight` service |
+| `buttons/` | `tsw-buttons` service |
+| `mic/` | `snd-tsw-audin` driver, `tsw-mic-check` |
+| `net/` | `tsw-mac` service |
+| `kiosk/` | `tsw-kiosk`, Firefox profile prefs, SDDM autologin and X config |
+| `camera/` | `tsw-cam-diag.py` (diagnostics) |
+| `vdec/` | `make-meson8-h264-fw.py` (decoder microcode), `tsw-vdec-check` |
+| `logo/` | Boot logos and `make-logo.py` |
+| `haven/` | Local HAven theme/assets staged by `scripts/install_haven_remote.sh` |
+| `haven-manager/` | Local web GUI for managing panel HAven configs |
+| `artifacts/` | Local images/binaries (gitignored) |
+
+Component folders (`sound/`, `backlight/`, `buttons/`, `mic/`, `net/`, `kiosk/`, `logo/`) include an `install.sh` for installing that component on a running panel. Run it as root from the component folder (for `mic/`, build the module first with `make WORK=<build folder>`; for `logo/`, `sh install.sh tsw760` selects the 7" logo and `sh install.sh remove` restores the Crestron logo).
 
 ## Hardware notes
 
